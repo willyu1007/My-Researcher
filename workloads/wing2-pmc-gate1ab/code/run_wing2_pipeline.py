@@ -1,23 +1,37 @@
 #!/usr/bin/env python3
-"""Reusable Phase 28A (Q1 Wing 2) Scientific Pipeline:
-  - Stage 1: Blinded 2-stage q_0 authoring (Title + Methods ONLY; zero Results/tables/IDs)
-             + independent verifier admission sealing BEFORE running any retrieval arm.
-  - Stage 2: Gate 1A non-circular symmetric 5-rule compatibility over D_q (pre-join atom
-             and a-priori h_Rel commitment, OR FP/FN, Wilson 95% CI, missing-outcome bounds).
-  - Stage 3: Frozen donor bank construction (type- & cardinality-matched, cross-paper only).
-  - Stage 4: Gate 1B 3-Arm paired deployment experiment (B_read=4, k_out=2, 512-tok reads,
-             frozen local MLX Qwen2.5-7B-Instruct-4bit temp=0, 3 frozen local ONNX encoders
-             + BM25 lexical ablation, dual-track (S*,T_d*)/(S_hat,T_d_hat), Shan-Wang exact
-             paired 95% CI, Table 4-8 4-way verdict, orthogonal (sigma_Q, sigma_R) state log,
-             full-list L zero-leakage check, 4-way failure attribution, & n_plan assurance).
-  - Stage 5: Independent r=0-onward reread budget experiment (r in {0,1,2,4,6}, fixed state/
-             paper/pool/index/interface, paired pre-materialized vs unmaterialized qualifiers).
-
-Designed to run identically on Cycle 1 (D50 calibration) and Cycle 2 (C400 confirmation).
+"""Reusable Phase 28A (Q1 Wing 2) Scientific Pipeline — v2 (Phase 28A-1b Hardened):
+  - Stage 0: Full cryptographic verification of pinned local Qwen2.5-7B-Instruct-4bit + all 3
+             pinned local ONNX encoders + frozen primary BGE tokenizer (strict local_files_only=True).
+  - Stage 1: Unbiased single-question blinded q_0 authoring (Title + positively identified Methods
+             ONLY; zero Results/tables/Abstract/Discussion fallback, zero 3-option post-gold picking)
+             + strict 4-part independent verifier sealing (verbatim masked anchor span, grounded novel
+             unmaterialized bridge qualifier, per-target alignment for every target in P_q*, and
+             pre-retrieval S* freezing).
+  - Stage 2: Gate 1A non-circular symmetric 5-rule compatibility over D_q (full un-truncated anchor
+             parsing, cell-bound h_Rel, disk-persisted pre-join predictions BEFORE opening gold P_q*,
+             fixed cohort denominator N preservation, Wilson 95% CI, missing-outcome bounds).
+  - Stage 3: Frozen donor bank construction (exact frame + facet-cardinality match, cross-paper only,
+             symmetric empty-frontier fallback on both Arm 1 & Arm 2, mandatory digest verification
+             on Cycle 2).
+  - Stage 4: Gate 1B 3-Arm paired deployment experiment (B_read=4, k_out=2, true <=512 BGE-token
+             addressable chunks, 1 Read per returned chunk, zero unread full-table access, shared
+             deterministic post-read eligibility gate on returned chunks ONLY, strictly shared frozen
+             (-c_d(q_0, d), UID) terminal ordering, permitted short certified deliveries |L|<=k_out,
+             exact ordered-prefix L_{1:h}==p*, true full-list L zero-leakage + offending UIDs,
+             addressing-only diagnostic, genuine 2x2 Dual-Track (S*,T_d*)/(S*,T_d_hat)/(S_hat,T_d*)/
+             (S_hat,T_d_hat), 100% zero-LLM BM25 ablation, full-range exact Shan-Wang 95% CI,
+             Table 4-8 4-way verdict, pre-registered secondary diagnostic strata, & exact multinomial
+             Decision 4a / n_plan).
+  - Stage 5: Independent r=0-onward reread budget experiment (r in {0,1,2,4,6}, reusing Stage 4
+             primary BGE-large chunk embeddings directly, identical certificate-first reread protocol
+             on paired M vs U over the strict unmaterialized-qualifier stratum, separate point vs
+             Wilson-CI-lower R_min thresholds, real full-list zero-leakage, reachable 'unknown'
+             failure attribution, & full per-query execution traces).
 """
 from __future__ import annotations
 
 import argparse
+import gc
 import hashlib
 import json
 import math
@@ -33,6 +47,7 @@ from typing import Any
 import numpy as np
 from fastembed import TextEmbedding
 from rank_bm25 import BM25Okapi
+from tokenizers import Tokenizer
 
 SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
@@ -53,28 +68,66 @@ K_OUT_DEPLOY = 2
 R_SWEEP_TIERS = (0, 1, 2, 4, 6)
 R_MIN_THRESHOLD = 0.70
 
-CLINICAL_STOPWORDS = parser_mod.QUERY_STOP | {
-    "patient", "participant", "subjects", "subject", "population", "sample", "cohort",
-    "total", "number", "percent", "percentage", "median", "mean", "standard", "deviation",
-    "range", "interquartile", "iqr", "confidence", "interval", "value", "values", "score",
-    "scores", "level", "levels", "rate", "rates", "ratio", "ratios", "significant",
-    "significantly", "statistically", "difference", "differences", "change", "changes",
-    "effect", "effects", "association", "associated", "higher", "lower", "greater", "less",
-    "increase", "increased", "decrease", "decreased", "similar", "different", "reported",
-    "found", "observed", "evaluated", "assessed", "measured", "analyzed", "analysed",
-    "included", "excluded", "randomized", "randomised", "intervention", "control",
-    "treatment", "arm", "arms", "week", "weeks", "month", "months", "day", "days", "year",
-    "years", "time", "point", "points", "follow", "period", "follow-up",
-    "respective", "respectively", "provided", "providing", "provide", "including", "include",
-    "included", "remaining", "remain", "consequently", "consisted", "consisting", "consist",
-    "engaged", "post", "out", "described", "describe", "performed", "perform", "conducted",
-    "conduct", "obtained", "obtain", "available", "present", "presented", "overall", "based",
-    "according", "compared", "regarding", "related", "associated", "twelve", "eleven", "ten",
-    "nine", "eight", "seven", "six", "five", "four", "three", "two", "one", "first", "second",
-    "third", "majority", "approximately", "around", "about", "among", "within", "across",
-    "further", "moreover", "however", "whereas", "although", "while", "since", "because",
-    "therefore", "thus", "hence", "furthermore", "additionally", "note", "noted", "noting",
+EMPTY_FRONTIER: dict[str, Any] = {
+    "search_query": "",
+    "key_facets": [],
+    "target_frame_type": "other",
+    "evidence_supported": False,
 }
+
+CLINICAL_STOPWORDS = parser_mod.QUERY_STOP | {
+    "patient", "patients", "participant", "participants", "subjects", "subject", "population",
+    "sample", "cohort", "total", "number", "percent", "percentage", "median", "mean", "standard",
+    "deviation", "range", "interquartile", "iqr", "confidence", "interval", "value", "values",
+    "score", "scores", "level", "levels", "rate", "rates", "ratio", "ratios", "significant",
+    "significantly", "statistically", "difference", "differences", "change", "changes", "effect",
+    "effects", "association", "associated", "higher", "lower", "greater", "less", "increase",
+    "increased", "decrease", "decreased", "similar", "different", "reported", "found", "observed",
+    "evaluated", "assessed", "measured", "analyzed", "analysed", "included", "excluded",
+    "randomized", "randomised", "intervention", "control", "treatment", "arm", "arms", "week",
+    "weeks", "month", "months", "day", "days", "year", "years", "time", "point", "points",
+    "follow", "period", "follow-up", "respective", "respectively", "provided", "providing",
+    "provide", "including", "include", "remaining", "remain", "consequently", "consisted",
+    "consisting", "consist", "engaged", "post", "out", "described", "describe", "performed",
+    "perform", "conducted", "conduct", "obtained", "obtain", "available", "present", "presented",
+    "overall", "based", "according", "compared", "regarding", "related", "twelve", "eleven",
+    "ten", "nine", "eight", "seven", "six", "five", "four", "three", "two", "one", "first",
+    "second", "third", "majority", "approximately", "around", "about", "among", "within",
+    "across", "further", "moreover", "however", "whereas", "although", "while", "since",
+    "because", "therefore", "thus", "hence", "furthermore", "additionally", "note", "noted",
+    "noting", "trial", "clinical", "study", "studies", "group", "groups", "table", "tables",
+    "summary", "summarizes", "summarized", "reports", "reporting", "main", "primary", "data",
+    "results", "evidence", "characteristics",
+}
+
+BASELINE_FRAME_RE = re.compile(
+    r"\b(?:baseline|demograph\w*|socio-?demograph\w*|enrollment|enrolment|participant\s+characteristics|"
+    r"patient\s+characteristics|clinical\s+characteristics\s+at\s+baseline|characteristics\s+of\s+(?:the\s+)?(?:patients|participants|subjects|cohort))\b",
+    re.I,
+)
+STAT_TEST_OR_OUTCOME_ONLY_RE = re.compile(
+    r"\b(?:wilcoxon|mann-?whitney|paired\s+t-?test|before\s+and\s+after|pre-?\s*and\s*post|"
+    r"regression|cox\s+proportional|hazard\s+ratio|odds\s+ratio|efficacy|primary\s+outcome|"
+    r"secondary\s+outcome|adverse\s+events?|safety\s+outcomes?|toxicity|side\s+effects?)\b",
+    re.I,
+)
+SAFETY_FRAME_RE = re.compile(
+    r"\b(?:adverse\s+events?|treatment[- ]emergent|safety\s+(?:outcomes?|profile|events?)|"
+    r"side\s+effects?|toxicity|toxicities|complications?|serious\s+adverse)\b",
+    re.I,
+)
+
+
+def sha256_bytes(data: bytes) -> str:
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path: pathlib.Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def sha256_json(obj: Any) -> str:
@@ -82,51 +135,333 @@ def sha256_json(obj: Any) -> str:
     return "sha256:" + hashlib.sha256(raw).hexdigest()
 
 
-def get_fastembed_cache_dir() -> str:
-    env_dir = os.environ.get("FASTEMBED_CACHE_PATH")
-    if env_dir:
-        return env_dir
-    tmp = os.environ.get("TMPDIR", tempfile.gettempdir())
-    return str(pathlib.Path(tmp) / "fastembed_cache")
+def atomic_write_bytes(path: pathlib.Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.parent / f".{path.name}.{os.getpid()}.{time.time_ns()}.tmp"
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
 
 
-def truncate_read_block(text: str, max_tokens: int = MAX_READ_TOKENS) -> tuple[str, int]:
-    """Deterministic physical Read block cap (<= 512 tokens)."""
-    toks = text.split()
-    if len(toks) <= max_tokens:
-        return text.strip(), len(toks)
-    return " ".join(toks[:max_tokens]).strip(), max_tokens
+def atomic_write_text(path: pathlib.Path, text: str) -> None:
+    atomic_write_bytes(path, text.encode("utf-8"))
 
 
-def render_table_block(unit: dict) -> tuple[str, int]:
-    """Render a masked table unit cleanly from structured zones, capped at 512 tokens."""
+def _salient_tokens(text: str) -> set[str]:
+    clean = re.sub(r"\[(?:XREF|CITE|NUM|LABEL|REF|PTR)\]", " ", (text or "").lower())
+    return {t for t in re.findall(r"[a-z][a-z0-9\-]{2,}", clean) if t not in CLINICAL_STOPWORDS}
+
+
+def _norm_stem(tok: str) -> str:
+    """Light deterministic morphological stemmer for facet-to-chunk verification."""
+    t = tok.lower().strip("-")
+    if len(t) <= 4:
+        return t
+    for suf in ("ations", "ation", "ities", "ments", "ings", "ness", "ment", "able", "ible", "ally", "ies", "ing", "ed", "es", "s"):
+        if t.endswith(suf) and len(t) - len(suf) >= 4:
+            return t[: -len(suf)]
+    return t
+
+
+def _stem_set(tokens: set[str]) -> set[str]:
+    return {_norm_stem(t) for t in tokens}
+
+
+def _normalize_ws(text: str) -> str:
+    return re.sub(r"\s+", " ", (text or "").replace("\xa0", " ")).strip().lower()
+
+
+# ---------------------------------------------------------------------------
+# Stage 0: Model Manifest Verification & Frozen BGE Tokenizer
+# ---------------------------------------------------------------------------
+def load_and_verify_model_manifest(manifest_path: pathlib.Path, verify_hashes: bool = True) -> dict:
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    llm_dir = pathlib.Path(manifest["local_dir"])
+    if not llm_dir.exists():
+        raise FileNotFoundError(f"Pinned LLM local_dir missing: {llm_dir}")
+    for fspec in manifest.get("files", []):
+        fp = llm_dir / fspec["rel_path"]
+        if not fp.exists():
+            raise FileNotFoundError(f"Pinned LLM file missing: {fp}")
+        if fp.stat().st_size != int(fspec["bytes"]):
+            raise RuntimeError(f"Pinned LLM byte-size mismatch for {fp}: {fp.stat().st_size} != {fspec['bytes']}")
+        if verify_hashes:
+            got = sha256_file(fp)
+            if got != fspec["sha256"]:
+                raise RuntimeError(f"Pinned LLM SHA-256 mismatch for {fp}: {got} != {fspec['sha256']}")
+
+    encoders = manifest.get("encoders") or {}
+    required_encs = [PRIMARY_ENCODER] + [name for name, _ in SECONDARY_ENCODERS]
+    for enc_name in required_encs:
+        if enc_name not in encoders:
+            raise ValueError(f"Model manifest missing pinned encoder spec for {enc_name!r}")
+        espec = encoders[enc_name]
+        edir = pathlib.Path(espec["local_dir"])
+        if not edir.exists():
+            raise FileNotFoundError(f"Pinned encoder local_dir missing for {enc_name}: {edir}")
+        for fspec in espec.get("files", []):
+            fp = edir / fspec["rel_path"]
+            if not fp.exists():
+                raise FileNotFoundError(f"Pinned encoder file missing: {fp}")
+            if fp.stat().st_size != int(fspec["bytes"]):
+                raise RuntimeError(f"Pinned encoder byte-size mismatch for {fp}: {fp.stat().st_size} != {fspec['bytes']}")
+            if verify_hashes:
+                got = sha256_file(fp)
+                if got != fspec["sha256"]:
+                    raise RuntimeError(f"Pinned encoder SHA-256 mismatch for {fp}: {got} != {fspec['sha256']}")
+    return manifest
+
+
+class FrozenBgeTokenizer:
+    """Exact primary BGE WordPiece tokenizer for strict <=512-token physical Read accounting."""
+
+    def __init__(self, manifest: dict):
+        primary_spec = manifest["encoders"][PRIMARY_ENCODER]
+        tok_path = pathlib.Path(primary_spec["local_dir"]) / primary_spec.get("tokenizer_rel_path", "tokenizer.json")
+        if not tok_path.exists():
+            raise FileNotFoundError(f"Frozen BGE tokenizer.json missing: {tok_path}")
+        self.tokenizer_path = str(tok_path)
+        self.tokenizer_sha256 = sha256_file(tok_path)
+        self._tok = Tokenizer.from_file(str(tok_path))
+        self._tok.no_truncation()
+        self._tok.no_padding()
+
+    def count_tokens(self, text: str, add_special_tokens: bool = True) -> int:
+        if not text:
+            return 2 if add_special_tokens else 0
+        return len(self._tok.encode(text, add_special_tokens=add_special_tokens).ids)
+
+    def truncate_to_tokens(self, text: str, max_tokens: int) -> tuple[str, int]:
+        """Truncate cleanly to <= max_tokens exact BGE tokens (including [CLS]/[SEP])."""
+        text = text.strip()
+        n = self.count_tokens(text, add_special_tokens=True)
+        if n <= max_tokens:
+            return text, n
+        enc = self._tok.encode(text, add_special_tokens=False)
+        # Reserve 2 tokens for [CLS] and [SEP]
+        budget = max(1, max_tokens - 2)
+        offsets = enc.offsets[:budget]
+        if not offsets:
+            return "", 2
+        char_end = offsets[-1][1]
+        sliced = text[:char_end].strip()
+        # Re-verify exact token count after slice (wordpiece boundary safety)
+        while sliced and self.count_tokens(sliced, add_special_tokens=True) > max_tokens:
+            words = sliced.split()
+            if len(words) <= 1:
+                sliced = sliced[:-4].strip()
+            else:
+                sliced = " ".join(words[:-1]).strip()
+        return sliced, self.count_tokens(sliced, add_special_tokens=True)
+
+    def split_text_to_chunks(self, text: str, max_tokens: int = MAX_READ_TOKENS) -> list[tuple[str, int]]:
+        """Split text into consecutive <= max_tokens BGE-token slices without dropping content."""
+        text = text.strip()
+        if not text:
+            return [("", 2)]
+        n = self.count_tokens(text, add_special_tokens=True)
+        if n <= max_tokens:
+            return [(text, n)]
+
+        # Try sentence-aligned packing first
+        sents = parser_mod.split_sentences(text)
+        chunks: list[tuple[str, int]] = []
+        cur_parts: list[str] = []
+
+        def flush_cur() -> None:
+            if cur_parts:
+                s = " ".join(cur_parts).strip()
+                cnt = self.count_tokens(s, add_special_tokens=True)
+                assert cnt <= max_tokens, f"Chunk exceeded {max_tokens}: {cnt}"
+                chunks.append((s, cnt))
+                cur_parts.clear()
+
+        for sent in sents:
+            sent = sent.strip()
+            if not sent:
+                continue
+            cand = (" ".join(cur_parts) + " " + sent).strip() if cur_parts else sent
+            if self.count_tokens(cand, add_special_tokens=True) <= max_tokens:
+                cur_parts.append(sent)
+                continue
+            flush_cur()
+            if self.count_tokens(sent, add_special_tokens=True) <= max_tokens:
+                cur_parts.append(sent)
+            else:
+                # Hard token-offset split for single overlength sentence
+                rem = sent
+                while rem:
+                    part, cnt = self.truncate_to_tokens(rem, max_tokens)
+                    if not part:
+                        break
+                    chunks.append((part, cnt))
+                    rem = rem[len(part) :].strip()
+        flush_cur()
+        return chunks or [("", 2)]
+
+
+def build_narrative_chunks(unit: dict, bge_tok: FrozenBgeTokenizer) -> list[dict]:
+    """Create <=512 BGE-token addressable chunks for a narrative paragraph/abstract unit."""
+    slices = bge_tok.split_text_to_chunks(unit["masked_text"], MAX_READ_TOKENS)
+    out: list[dict] = []
+    for c_idx, (txt, n_tok) in enumerate(slices):
+        cid = f"{unit['uid']}#c{c_idx}"
+        assert n_tok <= MAX_READ_TOKENS, f"Narrative chunk {cid} has {n_tok} > {MAX_READ_TOKENS} BGE tokens"
+        parser_mod.assert_zero_stream_leaks({cid: txt}, context_id=cid)
+        out.append(
+            {
+                "chunk_id": cid,
+                "unit_uid": unit["uid"],
+                "chunk_index": c_idx,
+                "total_chunks_for_unit": len(slices),
+                "kind": unit["kind"],
+                "text": txt,
+                "bge_tokens": n_tok,
+            }
+        )
+    return out
+
+
+def build_table_structured_chunks(unit: dict, bge_tok: FrozenBgeTokenizer) -> list[dict]:
+    """Create <=512 BGE-token addressable chunks from structured JATS table zones (T_d*).
+    Repeats Title/Caption/Headers on every chunk and packs ALL body rows (zero silent truncation!).
+    Preserves primary_text (excluding footnote) per chunk so verification never leaks footnotes
+    and NEVER accesses unread rows/chunks!
+    """
     tz = unit.get("table_zones") or {}
-    parts: list[str] = []
+    prefix_parts: list[str] = []
     if tz.get("caption_title"):
-        parts.append(f"Title: {tz['caption_title']}")
+        prefix_parts.append(f"Title: {tz['caption_title']}")
     if tz.get("caption_body"):
-        parts.append(f"Caption: {tz['caption_body']}")
-    if tz.get("header_rows"):
-        hdr = " | ".join(c for c in tz["header_rows"][-1] if c)
-        if hdr:
-            parts.append(f"Headers: {hdr}")
-    row_lines = [r["row_text"] for r in tz.get("body_rows", [])[:25] if r.get("row_text")]
-    if row_lines:
-        parts.append("Rows: " + " ; ".join(row_lines))
-    if tz.get("table_foot"):
-        parts.append(f"Footnote: {tz['table_foot']}")
-    combined = " | ".join(parts) if parts else unit.get("masked_text", "")
-    text, n_toks = truncate_read_block(combined, MAX_READ_TOKENS)
-    parser_mod.assert_zero_stream_leaks({f"{unit['uid']}:render": text}, context_id=unit["uid"])
-    return text, n_toks
+        prefix_parts.append(f"Caption: {tz['caption_body']}")
+    col_paths = [c for c in (tz.get("column_header_paths") or []) if c]
+    if not col_paths and tz.get("header_rows"):
+        col_paths = [c for c in tz["header_rows"][-1] if c]
+    if col_paths:
+        prefix_parts.append("Headers: " + " | ".join(col_paths))
+    raw_prefix = " | ".join(prefix_parts).strip()
+    # Cap prefix to at most 220 BGE tokens so every chunk always fits substantial body rows
+    prefix_str, _ = bge_tok.truncate_to_tokens(raw_prefix, 220) if raw_prefix else ("", 2)
+
+    body_rows = [r["row_text"].strip() for r in (tz.get("body_rows") or []) if r.get("row_text", "").strip()]
+    foot_str = f"Footnote: {tz['table_foot'].strip()}" if tz.get("table_foot", "").strip() else ""
+
+    raw_chunks: list[tuple[str, str]] = []  # (full_text, primary_text_no_foot)
+
+    if not body_rows:
+        prim = prefix_str or unit.get("masked_text", "")
+        prim, _ = bge_tok.truncate_to_tokens(prim, MAX_READ_TOKENS)
+        if foot_str:
+            cand = f"{prim} | {foot_str}".strip(" |")
+            if bge_tok.count_tokens(cand, True) <= MAX_READ_TOKENS:
+                raw_chunks.append((cand, prim))
+            else:
+                raw_chunks.append((prim, prim))
+                for f_part, _ in bge_tok.split_text_to_chunks(foot_str, MAX_READ_TOKENS):
+                    raw_chunks.append((f_part, prefix_str))
+        else:
+            raw_chunks.append((prim, prim))
+    else:
+        cur_rows: list[str] = []
+
+        def compose(rows: list[str]) -> str:
+            r_block = "Rows: " + " ; ".join(rows) if rows else ""
+            if prefix_str and r_block:
+                return f"{prefix_str} | {r_block}"
+            return prefix_str or r_block
+
+        for r_txt in body_rows:
+            cand = compose(cur_rows + [r_txt])
+            if bge_tok.count_tokens(cand, True) <= MAX_READ_TOKENS:
+                cur_rows.append(r_txt)
+                continue
+            if cur_rows:
+                prim = compose(cur_rows)
+                raw_chunks.append((prim, prim))
+                cur_rows = []
+            # Try single row with prefix
+            single = compose([r_txt])
+            if bge_tok.count_tokens(single, True) <= MAX_READ_TOKENS:
+                cur_rows = [r_txt]
+            else:
+                # Overlength single row: split into <=512 slices keeping prefix
+                avail = max(48, MAX_READ_TOKENS - bge_tok.count_tokens(prefix_str + " | Rows: ", True))
+                for seg, _ in bge_tok.split_text_to_chunks(r_txt, avail):
+                    prim = compose([seg])
+                    prim, _ = bge_tok.truncate_to_tokens(prim, MAX_READ_TOKENS)
+                    raw_chunks.append((prim, prim))
+
+        if cur_rows:
+            prim = compose(cur_rows)
+            raw_chunks.append((prim, prim))
+
+        # Attach footnote to last chunk if it fits within 512 tokens, else emit dedicated footnote chunk
+        if foot_str and raw_chunks:
+            last_full, last_prim = raw_chunks[-1]
+            cand_last = f"{last_full} | {foot_str}"
+            if bge_tok.count_tokens(cand_last, True) <= MAX_READ_TOKENS:
+                raw_chunks[-1] = (cand_last, last_prim)
+            else:
+                avail = max(64, MAX_READ_TOKENS - bge_tok.count_tokens(prefix_str + " | ", True))
+                for f_part, _ in bge_tok.split_text_to_chunks(foot_str, avail):
+                    full_f = f"{prefix_str} | {f_part}".strip(" |")
+                    full_f, _ = bge_tok.truncate_to_tokens(full_f, MAX_READ_TOKENS)
+                    raw_chunks.append((full_f, prefix_str))
+
+    chunks: list[dict] = []
+    for c_idx, (full_t, prim_t) in enumerate(raw_chunks):
+        cid = f"{unit['uid']}#c{c_idx}"
+        n_tok = bge_tok.count_tokens(full_t, True)
+        assert n_tok <= MAX_READ_TOKENS, f"Table chunk {cid} exceeded {MAX_READ_TOKENS} BGE tokens: {n_tok}"
+        parser_mod.assert_zero_stream_leaks({cid: full_t, f"{cid}:prim": prim_t}, context_id=cid)
+        chunks.append(
+            {
+                "chunk_id": cid,
+                "unit_uid": unit["uid"],
+                "chunk_index": c_idx,
+                "total_chunks_for_unit": len(raw_chunks),
+                "kind": "table",
+                "representation": "structured_Td_star",
+                "caption_title": tz.get("caption_title", ""),
+                "text": full_t,
+                "primary_text": prim_t,
+                "bge_tokens": n_tok,
+            }
+        )
+    return chunks
 
 
-def render_table_primary_text(unit: dict) -> str:
-    """Primary zones only (caption + headers + body rows, excluding table_foot) for atom matching."""
+def build_table_flat_chunks(unit: dict, bge_tok: FrozenBgeTokenizer) -> list[dict]:
+    """Create <=512 BGE-token addressable chunks from flat unzoned text (T_d_hat) for Dual-Track."""
+    raw_flat = unit.get("masked_text", "") or ""
+    slices = bge_tok.split_text_to_chunks(raw_flat, MAX_READ_TOKENS)
+    chunks: list[dict] = []
+    for c_idx, (txt, n_tok) in enumerate(slices):
+        cid = f"{unit['uid']}#flat{c_idx}"
+        assert n_tok <= MAX_READ_TOKENS, f"Flat chunk {cid} exceeded {MAX_READ_TOKENS}: {n_tok}"
+        parser_mod.assert_zero_stream_leaks({cid: txt}, context_id=cid)
+        chunks.append(
+            {
+                "chunk_id": cid,
+                "unit_uid": unit["uid"],
+                "chunk_index": c_idx,
+                "total_chunks_for_unit": len(slices),
+                "kind": "table",
+                "representation": "flat_Td_hat",
+                "caption_title": "",
+                "text": txt,
+                "primary_text": txt,
+                "bge_tokens": n_tok,
+            }
+        )
+    return chunks
+
+
+def render_table_primary_text_for_gate1a(unit: dict) -> str:
+    """Primary zones only (caption + column header paths + body rows, excluding table_foot) for Gate 1A."""
     tz = unit.get("table_zones") or {}
     parts = [tz.get("caption_title", ""), tz.get("caption_body", "")]
-    for row in tz.get("header_rows", []):
-        parts.extend(row)
+    for hp in tz.get("column_header_paths", []):
+        parts.append(hp)
     for row in tz.get("body_rows", []):
         parts.append(row.get("group_header", ""))
         parts.append(row.get("row_text", ""))
@@ -134,14 +469,42 @@ def render_table_primary_text(unit: dict) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Frozen Local MLX LLM Wrapper (Qwen2.5-7B-Instruct-4bit, temp=0, cached)
+# Frozen Local MLX LLM Wrapper (Qwen2.5-7B-Instruct-4bit, temp=0, atomic cache)
 # ---------------------------------------------------------------------------
+def _extract_strict_json(raw: str) -> dict:
+    txt = raw.strip()
+    m = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", txt, re.S)
+    if m:
+        txt = m.group(1)
+    else:
+        start = txt.find("{")
+        end = txt.rfind("}")
+        if start != -1 and end > start:
+            txt = txt[start : end + 1]
+    try:
+        obj = json.loads(txt)
+        return obj if isinstance(obj, dict) else {"value": obj}
+    except Exception:
+        return {"_parse_error": True, "_raw_snippet": raw[:240]}
+
+
+def _sanitize_json_strings(obj: Any, context_id: str = "llm_out") -> Any:
+    if isinstance(obj, str):
+        cleaned = parser_mod.mask_text(obj)
+        parser_mod.assert_zero_stream_leaks({context_id: cleaned}, context_id=context_id)
+        return cleaned
+    if isinstance(obj, list):
+        return [_sanitize_json_strings(x, context_id=context_id) for x in obj]
+    if isinstance(obj, dict):
+        return {k: _sanitize_json_strings(v, context_id=context_id) for k, v in obj.items()}
+    return obj
+
+
 class LocalPinnedLLM:
-    def __init__(self, manifest_path: pathlib.Path, cache_path: pathlib.Path | None = None):
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    def __init__(self, manifest: dict, cache_path: pathlib.Path | None = None):
         self.repo_id = manifest["repo_id"]
         self.local_dir = manifest["local_dir"]
-        self.manifest_sha256 = manifest["manifest_sha256"]
+        self.manifest_sha256 = manifest.get("llm_manifest_sha256") or manifest["manifest_sha256"]
         self.cache_path = cache_path
         self.cache: dict[str, dict] = {}
         if cache_path and cache_path.exists():
@@ -165,15 +528,15 @@ class LocalPinnedLLM:
 
     def _save_cache(self) -> None:
         if self.cache_path:
-            self.cache_path.parent.mkdir(parents=True, exist_ok=True)
-            self.cache_path.write_text(
-                json.dumps(self.cache, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
-                encoding="utf-8",
-            )
+            payload = json.dumps(self.cache, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+            atomic_write_text(self.cache_path, payload)
 
     def call_json(self, role_tag: str, system_prompt: str, user_prompt: str, max_tokens: int = 380) -> dict:
         # Assert ZERO pointer leaks in every LLM input prompt!
-        parser_mod.assert_zero_stream_leaks({f"llm_in:{role_tag}": user_prompt}, context_id=role_tag)
+        parser_mod.assert_zero_stream_leaks(
+            {f"llm_sys:{role_tag}": system_prompt, f"llm_in:{role_tag}": user_prompt},
+            context_id=role_tag,
+        )
         key = hashlib.sha256(
             json.dumps(
                 {
@@ -186,9 +549,13 @@ class LocalPinnedLLM:
                 sort_keys=True,
             ).encode("utf-8")
         ).hexdigest()
+
         if key in self.cache:
             self.cache_hits += 1
-            return self.cache[key]
+            cached = self.cache[key]
+            # P1-S3: ALWAYS scan cached payload for pointer leaks on hit!
+            sanitized_hit = _sanitize_json_strings(cached.get("parsed"), context_id=f"cache_hit:{role_tag}")
+            return {**cached, "parsed": sanitized_hit}
 
         self._ensure_loaded()
         prompt = self._tokenizer.apply_chat_template(
@@ -211,8 +578,7 @@ class LocalPinnedLLM:
         dt = round(time.time() - t0, 3)
         self.live_calls += 1
         parsed = _extract_strict_json(raw)
-        # Mask & verify zero pointer leaks in LLM outputs before caching!
-        sanitized = _sanitize_json_strings(parsed)
+        sanitized = _sanitize_json_strings(parsed, context_id=f"llm_out:{role_tag}")
         out = {
             "role": role_tag,
             "raw_len": len(raw),
@@ -228,219 +594,353 @@ class LocalPinnedLLM:
         self._save_cache()
 
 
-def _extract_strict_json(raw: str) -> dict:
-    txt = raw.strip()
-    m = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", txt, re.S)
-    if m:
-        txt = m.group(1)
-    else:
-        start = txt.find("{")
-        end = txt.rfind("}")
-        if start != -1 and end > start:
-            txt = txt[start : end + 1]
-    try:
-        obj = json.loads(txt)
-        return obj if isinstance(obj, dict) else {"value": obj}
-    except Exception:
-        return {"_parse_error": True, "_raw_snippet": raw[:240]}
-
-
-def _sanitize_json_strings(obj: Any) -> Any:
-    if isinstance(obj, str):
-        cleaned = parser_mod.mask_text(obj)
-        parser_mod.assert_zero_stream_leaks({"llm_out": cleaned}, context_id="llm_out")
-        return cleaned
-    if isinstance(obj, list):
-        return [_sanitize_json_strings(x) for x in obj]
-    if isinstance(obj, dict):
-        return {k: _sanitize_json_strings(v) for k, v in obj.items()}
-    return obj
-
-
 # ---------------------------------------------------------------------------
-# Stage 1: Blinded 2-Stage q_0 Authoring & Independent Verifier Admission
+# Stage 1: Unbiased Single-Question Blinded q_0 Authoring & Strict 4-Part Verifier
 # ---------------------------------------------------------------------------
-BLINDED_AUTHOR_SYSTEM = (
+BLINDED_SINGLE_AUTHOR_SYSTEM = (
     "You are a clinical-trial evidence query author operating under strict blinding. "
-    "You see ONLY a paper's Title and Methods excerpt (never Results or tables). "
-    "Return ONLY valid JSON with no markdown commentary and NO numbered Table/Figure references."
+    "You see ONLY a paper's masked Title and positively identified Methods excerpt (NEVER Results, "
+    "Discussion, Abstract, or tables). Author ONE single realistic clinical evidence question q_0 "
+    "that asks for the primary structured evidence table implied by the Title and Methods, WITHOUT "
+    "any numbered Table/Figure/Section references. Return ONLY valid JSON."
 )
 
-VERIFIER_SYSTEM = (
-    "You are an independent clinical evidence admission verifier. "
-    "Given 3 blinded candidate questions authored strictly from Title+Methods, plus a paper's "
-    "masked Results anchor paragraph and target table caption(s), decide which single blinded "
-    "question (if any) genuinely aligns with the evidence in the target table caption(s) and anchor. "
-    "STRICT RUBRIC: pick 'baseline_characteristics' ONLY if the target table(s) primarily report "
-    "baseline/demographic/enrollment participant characteristics (NEVER for before/after statistical "
-    "tests, Wilcoxon/regression tests, efficacy comparisons, or adverse events). Pick 'efficacy_outcomes' "
-    "for clinical outcome comparisons, intervention effects, or hypothesis tests. Pick 'safety_or_secondary' "
-    "for adverse events, safety, pharmacokinetics, or subgroup/sensitivity analyses. Pick 'none' if none align. "
+STRICT_VERIFIER_SYSTEM = (
+    "You are an independent clinical evidence admission verifier operating BEFORE retrieval. "
+    "You receive ONE already-frozen blinded question q_0 (authored strictly from Title+Methods), "
+    "a masked Results anchor paragraph, and the gold target table caption(s) and headers. "
+    "Evaluate strictly and honestly whether:\n"
+    "1) q_0 genuinely aligns with EVERY gold target table (do NOT force alignment; if q_0 asks for "
+    "baseline/demographic characteristics while a gold table reports before/after Wilcoxon tests, "
+    "efficacy outcomes, or adverse events, or vice versa, mark aligned=false for that target!).\n"
+    "2) The masked Results anchor contains a VERBATIM evidence span (copied character-for-character "
+    "from the masked Results anchor) supplying a concrete clinical qualifier/bridge (specific metric, "
+    "statistical test, subgroup, treatment arm, or outcome detail) NOT already stated in q_0 that "
+    "links the anchor to the gold target table(s).\n"
     "Return ONLY valid JSON with NO numbered Table/Figure references."
 )
 
 
-def _methods_excerpt_for_blinded_author(paper: dict) -> str:
-    """Strictly Title + Methods ONLY (zero Results, zero tables, zero captions, zero XML IDs)."""
-    methods = paper.get("methods_masked") or ""
-    if len(methods) < 120:
-        # Fallback: extract ONLY Background/Methods sentences from masked abstract (stop before Results!)
-        abs_txt = paper.get("abstract_masked") or ""
-        cut = re.split(r"\b(?:Results?|Findings?)\s*[:.]", abs_txt, maxsplit=1, flags=re.I)[0]
-        methods = (methods + " " + cut).strip()
-    methods_cap, _ = truncate_read_block(methods, max_tokens=420)
-    parser_mod.assert_zero_stream_leaks(
-        {"title": paper["masked_title"], "methods": methods_cap},
-        context_id=f"blind_in:{paper['pmcid']}",
-    )
-    return methods_cap
+def _check_baseline_vs_outcome_contradiction(q0: str, authored_frame: str, gold_caps: list[str]) -> bool:
+    """Deterministic guard blocking false admissions like PMC11356300 (baseline q0 vs Wilcoxon table)."""
+    q_is_baseline = authored_frame == "baseline_characteristics" or bool(BASELINE_FRAME_RE.search(q0))
+    if not q_is_baseline:
+        return False
+    for cap in gold_caps:
+        if STAT_TEST_OR_OUTCOME_ONLY_RE.search(cap) and not BASELINE_FRAME_RE.search(cap):
+            return True
+    return False
+
+
+def _verify_verbatim_span(span: str, anchor_masked: str) -> bool:
+    s_norm = _normalize_ws(span)
+    a_norm = _normalize_ws(anchor_masked)
+    return len(s_norm) >= 20 and s_norm in a_norm
+
+
+def _extract_gold_anchor_atoms_for_s_star(anchor_span: str, bridge: str, q0: str) -> list[str]:
+    """Deterministic frozen S* facet list from Verifier's sealed verbatim span + bridge."""
+    facets: list[str] = []
+    if bridge.strip():
+        facets.append(bridge.strip())
+    q_stems = _stem_set(_salient_tokens(q0))
+    seen_stems = _stem_set(_salient_tokens(bridge))
+    # Extract salient clinical frame phrases or novel terms directly from the verified verbatim span
+    span_toks = [
+        t for t in re.findall(r"[a-z][a-z0-9\-]{2,}", re.sub(r"\[(?:XREF|CITE|NUM|LABEL|REF|PTR)\]", " ", anchor_span.lower()))
+        if t not in CLINICAL_STOPWORDS
+    ]
+    for tok in span_toks:
+        st = _norm_stem(tok)
+        if st not in q_stems and st not in seen_stems:
+            facets.append(tok)
+            seen_stems.add(st)
+            if len(facets) >= 4:
+                break
+    return facets
 
 
 def author_and_verify_blinded_q0(
     decidable_papers: list[dict],
     llm: LocalPinnedLLM,
+    bge_tok: FrozenBgeTokenizer,
 ) -> list[dict]:
-    """Run strictly blinded Stage 1 q_0 authoring, then independent Stage 2 verification & sealing."""
+    """Run strictly unbiased single-question blinded authoring + strict 4-part independent verifier."""
     records: list[dict] = []
     for idx, paper in enumerate(decidable_papers, 1):
         pmcid = paper["pmcid"]
-        methods_excerpt = _methods_excerpt_for_blinded_author(paper)
+        anchor_sel = paper["anchor_selection"]
+        gold_uids = anchor_sel["target_uids"]
+        h_val = min(K_OUT_DEPLOY, len(gold_uids))
+
+        # Strict Methods-only requirement (P1-S4): NEVER fall back to Discussion or Abstract!
+        methods_raw = (paper.get("methods_masked") or "").strip()
+        if not paper.get("has_methods_section") or len(methods_raw) < 80:
+            records.append(
+                {
+                    "pmcid": pmcid,
+                    "has_methods_section": False,
+                    "blinded_input_hash": None,
+                    "authored_frame": None,
+                    "gold_frame": None,
+                    "query_q0": "",
+                    "admitted_gate1b": False,
+                    "rejection_reason": "no_identified_methods_section",
+                    "h_target_count": h_val,
+                    "per_target_alignment": [],
+                    "anchor_evidence_span": "",
+                    "verbatim_anchor_span_verified": False,
+                    "unmaterialized_bridge_qualifier": "",
+                    "novel_bridge_tokens": [],
+                    "has_unmaterialized_qualifier": False,
+                    "query_q0_prematerialized": "",
+                    "frozen_S_star": None,
+                }
+            )
+            continue
+
+        methods_excerpt, methods_bge_toks = bge_tok.truncate_to_tokens(methods_raw, 420)
+        parser_mod.assert_zero_stream_leaks(
+            {"title": paper["masked_title"], "methods": methods_excerpt},
+            context_id=f"blind_in:{pmcid}",
+        )
         blinded_payload = {
             "masked_title": paper["masked_title"],
             "methods_excerpt": methods_excerpt,
+            "methods_bge_tokens": methods_bge_toks,
         }
         blinded_input_hash = sha256_json(blinded_payload)
 
-        user_prompt = (
+        # Single unbiased blinded question (ZERO 3-option post-gold cherry-picking!)
+        author_prompt = (
             f"Paper Title: {paper['masked_title']}\n"
             f"Methods Excerpt: {methods_excerpt}\n\n"
-            "Author 3 blinded clinical evidence questions (one per prespecified task slot) "
-            "asking for structured evidence tables from this trial. Do NOT mention table/figure numbers.\n"
+            "Author ONE single concise clinical evidence question q_0 asking which table reports "
+            "the primary clinical study findings or participant evaluation central to the Title and "
+            "Methods above (ground q_0 in the concrete disease, intervention/exposure, cohort, or "
+            "measurement described in Methods; do NOT mention table/figure/section numbers).\n"
+            "Also label its authored_frame strictly from Title+Methods as one of:\n"
+            "- 'baseline_characteristics'\n"
+            "- 'efficacy_outcomes'\n"
+            "- 'safety_or_secondary'\n"
             "Return strict JSON:\n"
-            "{\n"
-            '  "baseline_characteristics": {"query_q0": "...", "expected_frame": "baseline_demographics"},\n'
-            '  "efficacy_outcomes": {"query_q0": "...", "expected_frame": "primary_efficacy_or_comparison"},\n'
-            '  "safety_or_secondary": {"query_q0": "...", "expected_frame": "safety_adverse_or_secondary_analysis"}\n'
-            "}"
+            '{"query_q0": "...", "authored_frame": "baseline_characteristics|efficacy_outcomes|safety_or_secondary"}'
         )
         author_res = llm.call_json(
-            role_tag=f"blinded_author:{pmcid}",
-            system_prompt=BLINDED_AUTHOR_SYSTEM,
-            user_prompt=user_prompt,
-            max_tokens=360,
+            role_tag=f"blinded_single_author_v2:{pmcid}",
+            system_prompt=BLINDED_SINGLE_AUTHOR_SYSTEM,
+            user_prompt=author_prompt,
+            max_tokens=200,
         )["parsed"]
 
-        slots: dict[str, str] = {}
-        for slot_key, fallback_tmpl in (
-            ("baseline_characteristics", f"Which table summarizes the baseline demographic and clinical characteristics of participants in {paper['masked_title']}?"),
-            ("efficacy_outcomes", f"Which table reports the primary efficacy or main clinical outcome comparisons between study groups in {paper['masked_title']}?"),
-            ("safety_or_secondary", f"Which table reports adverse events, safety outcomes, or secondary subgroup analyses in {paper['masked_title']}?"),
-        ):
-            val = author_res.get(slot_key)
-            q_txt = val.get("query_q0", "") if isinstance(val, dict) else (val if isinstance(val, str) else "")
-            q_txt = parser_mod.mask_text(q_txt) if q_txt and len(q_txt) >= 20 else parser_mod.mask_text(fallback_tmpl)
-            parser_mod.assert_zero_stream_leaks({f"q0:{pmcid}:{slot_key}": q_txt}, context_id=pmcid)
-            slots[slot_key] = q_txt
+        q0_raw = str(author_res.get("query_q0") or "").strip()
+        if len(q0_raw) < 20:
+            q0_raw = f"Which table presents the primary clinical study outcomes or participant characteristics in {paper['masked_title']}?"
+        q0 = parser_mod.mask_text(q0_raw)
+        authored_frame = str(author_res.get("authored_frame") or "").strip().lower()
+        if authored_frame not in ("baseline_characteristics", "efficacy_outcomes", "safety_or_secondary"):
+            if BASELINE_FRAME_RE.search(q0):
+                authored_frame = "baseline_characteristics"
+            elif SAFETY_FRAME_RE.search(q0):
+                authored_frame = "safety_or_secondary"
+            else:
+                authored_frame = "efficacy_outcomes"
+        parser_mod.assert_zero_stream_leaks({f"q0:{pmcid}": q0}, context_id=pmcid)
 
-        # Stage 2: Independent Verifier (receives sealed slots + masked anchor & target captions ONLY;
-        # NEVER runs any retrieval arm and seals admission BEFORE Gate 1B!)
-        anchor_sel = paper["anchor_selection"]
+        # Stage 1B: Independent Pre-Retrieval Verifier (receives SINGLE frozen q0 + full masked anchor + ALL gold target captions/headers)
         umap = {u["uid"]: u for u in paper["units"]}
         anchor_unit = umap[anchor_sel["selected_anchor_uid"]]
-        gold_uids = anchor_sel["target_uids"]
-        gold_caps = [umap[tid]["table_zones"]["caption_title"] or umap[tid]["masked_text"][:180] for tid in gold_uids]
-        anchor_cap, _ = truncate_read_block(anchor_unit["masked_text"], 260)
+        anchor_full_masked = anchor_unit["masked_text"]
+        anchor_for_prompt, _ = bge_tok.truncate_to_tokens(anchor_full_masked, 420)
+
+        gold_target_summaries: list[dict] = []
+        gold_caps: list[str] = []
+        gold_primary_stems: set[str] = set()
+        for tid in gold_uids:
+            tu = umap[tid]
+            tz = tu.get("table_zones") or {}
+            cap_full = " ".join(p for p in [tz.get("caption_title", ""), tz.get("caption_body", "")] if p).strip()
+            hdr_str = " | ".join((tz.get("column_header_paths") or [])[:12])
+            gold_caps.append(cap_full or tu["masked_text"][:180])
+            gold_primary_stems |= _stem_set(_salient_tokens(render_table_primary_text_for_gate1a(tu)))
+            gold_target_summaries.append(
+                {
+                    "uid": tid,
+                    "caption": cap_full[:260],
+                    "headers": hdr_str[:220],
+                }
+            )
 
         ver_prompt = (
-            f"Blinded Slot A (baseline_characteristics): {slots['baseline_characteristics']}\n"
-            f"Blinded Slot B (efficacy_outcomes): {slots['efficacy_outcomes']}\n"
-            f"Blinded Slot C (safety_or_secondary): {slots['safety_or_secondary']}\n\n"
-            f"Masked Results Anchor Paragraph: {anchor_cap}\n"
-            f"Gold Target Table Caption(s): {json.dumps(gold_caps, ensure_ascii=False)}\n\n"
-            "Task:\n"
-            "1. Decide if ONE of the 3 blinded slots genuinely aligns with the evidence reported in the "
-            "Results anchor and gold target table caption(s). Pick 'baseline_characteristics', "
-            "'efficacy_outcomes', 'safety_or_secondary', or 'none' if none genuinely align.\n"
-            "2. Extract a short factual clinical qualifier/bridge phrase (<= 14 words) present in the "
-            "masked Results anchor (e.g., specific metric, subgroup, test, or outcome detail) that is "
-            "NOT already explicitly stated in the chosen blinded slot (empty string if none).\n"
+            f"Frozen Blinded Question q_0: {q0}\n"
+            f"Authored Frame: {authored_frame}\n\n"
+            f"Masked Results Anchor Paragraph:\n{anchor_for_prompt}\n\n"
+            f"Gold Target Table(s) ({len(gold_uids)} total):\n"
+            f"{json.dumps(gold_target_summaries, ensure_ascii=False)}\n\n"
+            "Instructions:\n"
+            "1. Check EACH gold target table individually: does q_0 genuinely ask for the clinical "
+            "evidence reported in that table? (NEVER mark baseline/demographic q_0 aligned with a "
+            "before/after statistical test, Wilcoxon, regression, efficacy, or adverse-events table, "
+            "and NEVER mark an efficacy/safety q_0 aligned with a pure baseline-demographics table.)\n"
+            "2. Copy ONE exact VERBATIM substring (>= 25 characters, character-for-character from "
+            "the Masked Results Anchor Paragraph above) that supplies the concrete cross-passage link "
+            "to the gold target table(s).\n"
+            "3. Extract a concise unmaterialized_bridge_qualifier (<= 14 words) grounded in that "
+            "verbatim span containing concrete clinical/statistical qualifier terms NOT already in q_0 "
+            "that identify the gold target table(s) (empty string if none).\n"
+            "4. Classify the gold target table(s)' true clinical frame as 'baseline_characteristics', "
+            "'efficacy_outcomes', 'safety_or_secondary', or 'other'.\n"
             "Return strict JSON:\n"
-            '{"selected_slot": "baseline_characteristics|efficacy_outcomes|safety_or_secondary|none", '
-            '"aligned": true, "alignment_reason": "...", "unmaterialized_bridge_qualifier": "..."}'
+            "{\n"
+            '  "per_target_alignment": [{"uid": "T...", "aligned": true, "justification": "..."}],\n'
+            '  "all_targets_aligned": true,\n'
+            '  "gold_frame": "baseline_characteristics|efficacy_outcomes|safety_or_secondary|other",\n'
+            '  "anchor_evidence_span": "exact verbatim substring from anchor...",\n'
+            '  "unmaterialized_bridge_qualifier": "short novel qualifier from span..."\n'
+            "}"
         )
         ver_res = llm.call_json(
-            role_tag=f"independent_verifier:{pmcid}",
-            system_prompt=VERIFIER_SYSTEM,
+            role_tag=f"strict_verifier_v2:{pmcid}",
+            system_prompt=STRICT_VERIFIER_SYSTEM,
             user_prompt=ver_prompt,
-            max_tokens=220,
+            max_tokens=340,
         )["parsed"]
 
-        sel_slot = str(ver_res.get("selected_slot", "none")).strip()
-        aligned = bool(ver_res.get("aligned", False)) and sel_slot in slots
-        h_val = min(K_OUT_DEPLOY, len(gold_uids))
-        admitted = aligned and (h_val > 0) and (anchor_sel["gate_pool_size"] >= 2)
-        chosen_q0 = slots[sel_slot] if sel_slot in slots else ""
-        bridge = str(ver_res.get("unmaterialized_bridge_qualifier", "") or "").strip()
-        bridge = parser_mod.mask_text(bridge)
-
-        # Verify whether bridge supplies genuinely novel tokens not already in chosen_q0
-        q0_toks = _salient_tokens(chosen_q0)
-        bridge_toks = _salient_tokens(bridge) - q0_toks
-        has_unmaterialized_qualifier = bool(bridge_toks)
-        q0_materialized = (
-            parser_mod.mask_text(f"{chosen_q0} Specific evidence qualifier: {bridge}.")
-            if admitted and bridge
-            else chosen_q0
+        # Parse per-target alignment strictly for EVERY uid in gold_uids
+        raw_pta = ver_res.get("per_target_alignment")
+        pta_by_uid: dict[str, dict] = {}
+        if isinstance(raw_pta, list):
+            for entry in raw_pta:
+                if isinstance(entry, dict) and isinstance(entry.get("uid"), str):
+                    pta_by_uid[entry["uid"].strip()] = {
+                        "uid": entry["uid"].strip(),
+                        "aligned": bool(entry.get("aligned", False)),
+                        "justification": str(entry.get("justification", ""))[:180],
+                    }
+        per_target_alignment = [
+            pta_by_uid.get(tid, {"uid": tid, "aligned": False, "justification": "missing_verifier_judgment"})
+            for tid in gold_uids
+        ]
+        all_targets_aligned = (
+            bool(ver_res.get("all_targets_aligned", False))
+            and len(per_target_alignment) == len(gold_uids)
+            and all(item["aligned"] for item in per_target_alignment)
         )
-        if chosen_q0:
-            parser_mod.assert_zero_stream_leaks(
-                {"q0": chosen_q0, "q0_mat": q0_materialized, "bridge": bridge},
-                context_id=f"sealed_q0:{pmcid}",
-            )
+        contradiction_blocked = _check_baseline_vs_outcome_contradiction(q0, authored_frame, gold_caps)
+        if contradiction_blocked:
+            all_targets_aligned = False
+
+        gold_frame = str(ver_res.get("gold_frame") or "other").strip().lower()
+        if gold_frame not in ("baseline_characteristics", "efficacy_outcomes", "safety_or_secondary", "other"):
+            gold_frame = "other"
+
+        anchor_span = parser_mod.mask_text(str(ver_res.get("anchor_evidence_span") or "").strip())
+        span_verified = _verify_verbatim_span(anchor_span, anchor_full_masked)
+
+        bridge = parser_mod.mask_text(str(ver_res.get("unmaterialized_bridge_qualifier") or "").strip())
+        q0_toks = _salient_tokens(q0)
+        q0_stems = _stem_set(q0_toks)
+        bridge_toks = _salient_tokens(bridge)
+        bridge_stems = _stem_set(bridge_toks)
+        novel_bridge_tokens = sorted(t for t in bridge_toks if _norm_stem(t) not in q0_stems)
+        span_stems = _stem_set(_salient_tokens(anchor_span)) if span_verified else set()
+        bridge_grounded_in_span = bool(bridge_stems & span_stems)
+        bridge_grounded_in_gold = bool((bridge_stems - q0_stems) & gold_primary_stems) or bool(bridge_stems & gold_primary_stems)
+        has_unmaterialized_qualifier = (
+            span_verified
+            and bool(novel_bridge_tokens)
+            and bridge_grounded_in_span
+            and bridge_grounded_in_gold
+        )
+
+        # Strict 4-part pre-retrieval admission gate
+        rejection_reasons: list[str] = []
+        if not all_targets_aligned:
+            rejection_reasons.append("baseline_outcome_contradiction" if contradiction_blocked else "not_aligned_all_targets")
+        if h_val <= 0 or anchor_sel["gate_pool_size"] < 2:
+            rejection_reasons.append("insufficient_pool_or_h")
+        if not span_verified:
+            rejection_reasons.append("unverified_anchor_evidence_span")
+        if not novel_bridge_tokens:
+            rejection_reasons.append("no_novel_unmaterialized_qualifier")
+        elif not bridge_grounded_in_span:
+            rejection_reasons.append("bridge_not_grounded_in_anchor_span")
+        elif not bridge_grounded_in_gold:
+            rejection_reasons.append("bridge_not_grounded_in_gold_target")
+
+        admitted = len(rejection_reasons) == 0
+        q0_materialized = (
+            parser_mod.mask_text(f"{q0} Specific evidence qualifier: {bridge}.")
+            if admitted and bridge
+            else q0
+        )
+        parser_mod.assert_zero_stream_leaks(
+            {"q0": q0, "q0_mat": q0_materialized, "bridge": bridge, "span": anchor_span},
+            context_id=f"sealed_q0:{pmcid}",
+        )
+
+        # Independently freeze Track-1 Oracle S* BEFORE any retrieval runs!
+        frame_map = {
+            "baseline_characteristics": "baseline",
+            "efficacy_outcomes": "efficacy",
+            "safety_or_secondary": "safety",
+            "other": "other",
+        }
+        s_star_facets = _extract_gold_anchor_atoms_for_s_star(anchor_span, bridge, q0) if admitted else []
+        frozen_s_star = (
+            {
+                "search_query": parser_mod.mask_text(f"{bridge} {anchor_span}").strip(),
+                "key_facets": s_star_facets,
+                "target_frame_type": frame_map.get(gold_frame, "other"),
+                "evidence_supported": True,
+                "source": "pre_retrieval_verifier_sealed_span_and_bridge",
+            }
+            if admitted
+            else None
+        )
 
         records.append(
             {
                 "pmcid": pmcid,
+                "has_methods_section": True,
                 "blinded_input_hash": blinded_input_hash,
-                "blinded_slots": slots,
-                "selected_slot": sel_slot if sel_slot in slots else None,
+                "authored_frame": authored_frame,
+                "gold_frame": gold_frame,
+                "query_q0": q0,
                 "admitted_gate1b": admitted,
+                "rejection_reason": None if admitted else ";".join(rejection_reasons),
                 "h_target_count": h_val,
-                "alignment_reason": str(ver_res.get("alignment_reason", ""))[:220],
-                "query_q0": chosen_q0,
+                "n_gold_targets": len(gold_uids),
+                "per_target_alignment": per_target_alignment,
+                "anchor_evidence_span": anchor_span,
+                "verbatim_anchor_span_verified": span_verified,
                 "unmaterialized_bridge_qualifier": bridge,
-                "novel_bridge_tokens": sorted(bridge_toks),
+                "novel_bridge_tokens": novel_bridge_tokens,
+                "bridge_grounded_in_span": bridge_grounded_in_span,
+                "bridge_grounded_in_gold": bridge_grounded_in_gold,
                 "has_unmaterialized_qualifier": has_unmaterialized_qualifier,
                 "query_q0_prematerialized": q0_materialized,
+                "frozen_S_star": frozen_s_star,
             }
         )
         if idx % 10 == 0 or idx == len(decidable_papers):
             n_adm = sum(1 for r in records if r["admitted_gate1b"])
-            print(f"  Stage 1 blinded q0 + verifier: {idx}/{len(decidable_papers)} (admitted={n_adm})", flush=True)
+            print(f"  Stage 1 unbiased single-q0 + strict verifier: {idx}/{len(decidable_papers)} (admitted={n_adm})", flush=True)
+
     llm.flush()
     return records
 
 
 # ---------------------------------------------------------------------------
-# Stage 2: Gate 1A Non-Circular 5-Rule Evaluation (Pre-Join Commitment!)
+# Stage 2: Gate 1A Non-Circular 5-Rule Evaluation (Disk Pre-Join Commitment!)
 # ---------------------------------------------------------------------------
-def _salient_tokens(text: str) -> set[str]:
-    clean = re.sub(r"\[(?:XREF|CITE|NUM|LABEL|REF|PTR)\]", " ", text.lower())
-    return {t for t in re.findall(r"[a-z][a-z0-9\-]{2,}", clean) if t not in CLINICAL_STOPWORDS}
-
-
 def extract_apriori_anchor_atoms(anchor_masked_text: str) -> dict:
-    """ANCHOR-ONLY deterministic atom extractor (ZERO access to candidate tables or gold P_q*!).
-
-    Extracts 2..4 distinct clinical concept atoms (salient clinical phrases/tokens, statistical
-    frames, or dose/timepoint constraints) from sentences containing [XREF] in the masked anchor.
-    """
+    """ANCHOR-ONLY deterministic atom extractor on FULL un-truncated masked anchor text."""
     sents = parser_mod.split_sentences(anchor_masked_text)
     xref_sents = [s for s in sents if "[XREF]" in s]
-    # Use full masked anchor paragraph for clinical frames (sentence 1 often states test/group
-    # while sentence 2 carries [XREF], e.g. PMC11356300); keep xref_sents for focused role clause.
+    # P1-S2: NEVER truncate at 450 chars! Keep FULL masked anchor text!
     focus_text = anchor_masked_text.strip()
-    xref_clause = " ".join(xref_sents) if xref_sents else focus_text
+    xref_clause = " ".join(xref_sents).strip() if xref_sents else focus_text
 
     atoms: list[dict] = []
     seen_tok_sets: set[tuple[str, ...]] = set()
@@ -452,7 +952,6 @@ def extract_apriori_anchor_atoms(anchor_masked_text: str) -> dict:
         seen_tok_sets.add(key)
         atoms.append({"kind": kind, "phrase": phrase, "tokens": list(key)})
 
-    # 1. Pre-registered clinical/statistical frame phrases
     frame_re = re.compile(
         r"\b(baseline\s+characteristics?|demographic\s+characteristics?|socio-?demographic|"
         r"adverse\s+events?|treatment[- ]related\s+adverse\s+events?|safety\s+outcomes?|"
@@ -470,18 +969,13 @@ def extract_apriori_anchor_atoms(anchor_masked_text: str) -> dict:
             toks = parser_mod._norm_tokens(m.group(0))
         add_atom("clinical_frame", m.group(0).strip().lower(), toks)
 
-    # 2. Salient non-stopword clinical tokens ordered by frequency & specificity in focus_text
     raw_toks = [
         t for t in re.findall(r"[a-z][a-z0-9\-]{2,}", re.sub(r"\[(?:XREF|CITE|NUM|LABEL|REF|PTR)\]", " ", focus_text.lower()))
         if t not in CLINICAL_STOPWORDS
     ]
     counts = Counter(raw_toks)
-    # Prefer domain-specific longer clinical terms (not yet covered by a clinical_frame atom)
     covered = {t for a in atoms for t in a["tokens"]}
-    ranked_terms = sorted(
-        counts.keys(),
-        key=lambda w: (-counts[w], -len(w), w),
-    )
+    ranked_terms = sorted(counts.keys(), key=lambda w: (-counts[w], -len(w), w))
     for term in ranked_terms:
         if len(atoms) >= 4:
             break
@@ -490,18 +984,102 @@ def extract_apriori_anchor_atoms(anchor_masked_text: str) -> dict:
         add_atom("clinical_term", term, {term})
         covered.add(term)
 
-    # Keep at most 4 pre-registered atoms
     atoms = atoms[:4]
     return {
-        "focus_clause": focus_text[:450],
-        "xref_clause": xref_clause[:400],
+        "focus_clause_full": focus_text,
+        "xref_clause_full": xref_clause,
         "atoms": atoms,
     }
 
 
-def evaluate_gate1a_corpus(corpus: dict) -> dict:
-    """Run strictly non-circular Gate 1A across all papers in corpus (pre-join commitment!)."""
+def evaluate_gate1a_corpus(corpus: dict, output_dir: pathlib.Path) -> dict:
+    """Run strictly non-circular Gate 1A with durable on-disk pre-join prediction commitment
+    and fixed cohort denominator N preservation!"""
     papers = corpus["papers"]
+    fixed_n = int(corpus.get("fixed_cohort_size", len(papers)))
+    assert len(papers) == fixed_n, f"Fixed denominator mismatch: len(papers)={len(papers)} != fixed_cohort_size={fixed_n}"
+
+    # === STEP A: PRE-JOIN COMMITMENT (ZERO ACCESS TO asel["target_uids"]!) ===
+    apriori_records: list[dict] = []
+    for p in papers:
+        pmcid = p["pmcid"]
+        rec_status = p.get("record_status", "parsed_cc_by_ok")
+        asel = p["anchor_selection"]
+        status = asel["status"]
+        if rec_status != "parsed_cc_by_ok" or status != "decidable":
+            apriori_records.append(
+                {
+                    "pmcid": pmcid,
+                    "record_status": rec_status,
+                    "status": status if rec_status == "parsed_cc_by_ok" else rec_status,
+                }
+            )
+            continue
+
+        umap = {u["uid"]: u for u in p["units"]}
+        anchor_unit = umap[asel["selected_anchor_uid"]]
+        gate_uids = asel["gate_pool_uids"]
+
+        atom_spec = extract_apriori_anchor_atoms(anchor_unit["masked_text"])
+        atoms = atom_spec["atoms"]
+        # P1-S2: Parse COMPLETE frozen anchor text (zero 450-char truncation!)
+        q_contract = parser_mod.parse_query_role_contract(atom_spec["focus_clause_full"])
+
+        atom_vectors: dict[str, list[int]] = {}
+        h_rel_preds: dict[str, int] = {}
+        h_rel_details: dict[str, dict] = {}
+        for uid in gate_uids:
+            unit = umap[uid]
+            prim_txt = render_table_primary_text_for_gate1a(unit)
+            prim_toks = parser_mod._norm_tokens(prim_txt)
+            vec = [1 if set(a["tokens"]).issubset(prim_toks) else 0 for a in atoms]
+            atom_vectors[uid] = vec
+
+            cand_tuples = parser_mod.extract_candidate_role_tuples(unit)
+            rel_eval = parser_mod.evaluate_h_rel_apriori(q_contract, cand_tuples)
+            h_rel_preds[uid] = int(rel_eval["pred"])
+            h_rel_details[uid] = rel_eval
+
+        per_paper_digest = sha256_json(
+            {
+                "pmcid": pmcid,
+                "anchor_uid": asel["selected_anchor_uid"],
+                "atoms": atoms,
+                "q_contract": q_contract,
+                "atom_vectors": atom_vectors,
+                "h_rel_preds": h_rel_preds,
+            }
+        )
+        apriori_records.append(
+            {
+                "pmcid": pmcid,
+                "record_status": rec_status,
+                "status": "decidable",
+                "anchor_uid": asel["selected_anchor_uid"],
+                "gate_pool_uids": gate_uids,
+                "pre_join_commitment_digest": per_paper_digest,
+                "atoms": atoms,
+                "q_contract": q_contract,
+                "atom_vectors": atom_vectors,
+                "h_rel_preds": h_rel_preds,
+                "h_rel_details": h_rel_details,
+            }
+        )
+
+    # DURABLY PERSIST PRE-JOIN PREDICTIONS TO DISK BEFORE STEP B OPENS GOLD target_uids!
+    pre_join_payload = {
+        "schema_version": "Wing2Gate1aAprioriPredictions@v2",
+        "fixed_cohort_size": fixed_n,
+        "predictions": apriori_records,
+    }
+    pre_join_bytes = (json.dumps(pre_join_payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
+    pre_join_path = output_dir / "gate1a_apriori_predictions.json"
+    atomic_write_bytes(pre_join_path, pre_join_bytes)
+    pre_join_file_sha256 = sha256_bytes(pre_join_bytes)
+
+    # === STEP B: RELOAD PERSISTED PRE-JOIN PREDICTIONS & JOIN AGAINST INDEPENDENT GOLD P_q* ===
+    reloaded = json.loads(pre_join_path.read_text(encoding="utf-8"))
+    paper_by_pmcid = {p["pmcid"]: p for p in papers}
     per_paper: list[dict] = []
     n_decidable = 0
     n_unresolved = 0
@@ -513,61 +1091,25 @@ def evaluate_gate1a_corpus(corpus: dict) -> dict:
     x_unique_rel_without_type = 0
     rule_set_histogram: Counter[str] = Counter()
 
-    for p in papers:
-        pmcid = p["pmcid"]
-        asel = p["anchor_selection"]
-        status = asel["status"]
+    for pred in reloaded["predictions"]:
+        pmcid = pred["pmcid"]
+        status = pred["status"]
         if status != "decidable":
             if status == "verified_no_qualifying_structure":
                 n_verified_absent += 1
             else:
                 n_unresolved += 1
-            per_paper.append({"pmcid": pmcid, "status": status})
+            per_paper.append({"pmcid": pmcid, "record_status": pred["record_status"], "status": status})
             continue
 
         n_decidable += 1
-        umap = {u["uid"]: u for u in p["units"]}
-        anchor_unit = umap[asel["selected_anchor_uid"]]
-        gate_uids = asel["gate_pool_uids"]
-
-        # === STEP A: PRE-JOIN COMMITMENT (ZERO ACCESS TO asel["target_uids"]!) ===
-        atom_spec = extract_apriori_anchor_atoms(anchor_unit["masked_text"])
-        atoms = atom_spec["atoms"]
-        q_contract = parser_mod.parse_query_role_contract(atom_spec["focus_clause"])
-
-        atom_vectors: dict[str, list[int]] = {}
-        h_rel_preds: dict[str, int] = {}
-        h_rel_details: dict[str, dict] = {}
-        for uid in gate_uids:
-            unit = umap[uid]
-            prim_txt = render_table_primary_text(unit)
-            prim_toks = parser_mod._norm_tokens(prim_txt)
-            vec = [1 if set(a["tokens"]).issubset(prim_toks) else 0 for a in atoms]
-            atom_vectors[uid] = vec
-
-            cand_tuples = parser_mod.extract_candidate_role_tuples(unit)
-            rel_eval = parser_mod.evaluate_h_rel_apriori(q_contract, cand_tuples)
-            h_rel_preds[uid] = int(rel_eval["pred"])
-            h_rel_details[uid] = rel_eval
-
-        pre_join_digest = sha256_json(
-            {
-                "pmcid": pmcid,
-                "anchor_uid": asel["selected_anchor_uid"],
-                "atoms": atoms,
-                "q_contract": q_contract,
-                "atom_vectors": atom_vectors,
-                "h_rel_preds": h_rel_preds,
-            }
-        )
-
-        # === STEP B: JOIN TO INDEPENDENTLY FROZEN P_q* ===
+        asel = paper_by_pmcid[pmcid]["anchor_selection"]
         gold_set = set(asel["target_uids"])
         five = parser_mod.evaluate_symmetric_five_rules(
-            gate_uids=gate_uids,
+            gate_uids=pred["gate_pool_uids"],
             gold_target_uids=gold_set,
-            atom_vectors=atom_vectors,
-            h_rel_preds=h_rel_preds,
+            atom_vectors=pred["atom_vectors"],
+            h_rel_preds=pred["h_rel_preds"],
         )
         if five["in_pool_or_compatible"]:
             x_in_pool_or += 1
@@ -584,32 +1126,36 @@ def evaluate_gate1a_corpus(corpus: dict) -> dict:
         per_paper.append(
             {
                 "pmcid": pmcid,
+                "record_status": pred["record_status"],
                 "status": "decidable",
-                "anchor_uid": asel["selected_anchor_uid"],
+                "anchor_uid": pred["anchor_uid"],
                 "gate_pool_size": asel["gate_pool_size"],
                 "n_targets": asel["n_targets"],
                 "gold_target_uids": asel["target_uids"],
-                "pre_join_commitment_digest": pre_join_digest,
-                "atoms": atoms,
-                "atom_vectors": atom_vectors,
-                "h_rel_preds": h_rel_preds,
-                "h_rel_details": h_rel_details,
+                "pre_join_commitment_digest": pred["pre_join_commitment_digest"],
+                "atoms": pred["atoms"],
+                "atom_vectors": pred["atom_vectors"],
+                "h_rel_preds": pred["h_rel_preds"],
+                "h_rel_details": pred["h_rel_details"],
                 "five_rule_eval": five,
             }
         )
 
     gate1a_verdict = stats_mod.evaluate_gate1a(
-        n_total=len(papers),
+        n_total=fixed_n,
         n_decidable=n_decidable,
         n_unresolved=n_unresolved,
         x_identifiable_or=x_unique_or_without_type,
         x_multi_or=x_multi_or,
     )
     return {
-        "n_total": len(papers),
+        "fixed_cohort_size_N": fixed_n,
+        "n_total": fixed_n,
         "n_decidable": n_decidable,
         "n_unresolved": n_unresolved,
         "n_verified_absent": n_verified_absent,
+        "pre_join_predictions_file": pre_join_path.name,
+        "pre_join_predictions_sha256": pre_join_file_sha256,
         "counts": {
             "in_pool_or_compatible": x_in_pool_or,
             "uniquely_identifiable_or_with_type": x_unique_or_with_type,
@@ -617,8 +1163,8 @@ def evaluate_gate1a_corpus(corpus: dict) -> dict:
             "multi_target_or": x_multi_or,
             "uniquely_identifiable_rel_without_type": x_unique_rel_without_type,
         },
-        "in_pool_or_wilson_95": list(stats_mod.wilson_ci(x_in_pool_or, n_decidable)),
-        "unique_rel_wilson_95": list(stats_mod.wilson_ci(x_unique_rel_without_type, n_decidable)),
+        "in_pool_or_wilson_95": [round(x, 6) for x in stats_mod.wilson_ci(x_in_pool_or, n_decidable)],
+        "unique_rel_wilson_95": [round(x, 6) for x in stats_mod.wilson_ci(x_unique_rel_without_type, n_decidable)],
         "compatible_rule_set_histogram": dict(rule_set_histogram.most_common()),
         "table_4_8_verdict": gate1a_verdict,
         "per_paper": per_paper,
@@ -626,39 +1172,45 @@ def evaluate_gate1a_corpus(corpus: dict) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Stage 3 & 4: Frozen Encoders, Frontier Extraction, Donor Bank & Gate 1B 3-Arm
+# Stage 3 & 4: Pinned Offline Encoders, Frontier Extraction, Symmetric Donor Bank,
+#              Shared Certified Gate + Frozen (-c_d(q0,d), UID) Ordering!
 # ---------------------------------------------------------------------------
 FRONTIER_SYSTEM = (
-    "You are a clinical-trial evidence frontier extractor reading ONE retrieved body passage. "
+    "You are a clinical-trial evidence frontier extractor reading ONE retrieved <=512-token passage chunk. "
     "NEVER repeat or paraphrase the question q_0, and NEVER use snake_case identifiers. "
     "Extract ONLY NEW concrete clinical entities, outcome variables, statistical tests, subgroup "
     "labels, measurement scales, arm names, or quantitative findings stated EXPLICITLY in the "
-    "retrieved passage that identify the specific target table answering q_0. "
-    "If the passage does NOT contain specific clinical results/clues answering q_0, set "
-    '"evidence_supported": false and return empty key_facets and empty search_query. '
+    "retrieved passage chunk that pinpoint the specific target table answering q_0. "
+    "If the passage chunk does NOT contain specific clinical results/clues answering q_0, set "
+    '"evidence_supported": false and return empty key_facets and empty passage_evidence_query. '
     "Return ONLY strict JSON with NO numbered Table/Figure references."
 )
 
 REWRITE_SYSTEM = (
     "You are a single-step clinical-trial table query rewriter (zero body reads). "
     "Given ONLY the clinical query q_0 and the paper's masked title, expand q_0 into a precise "
-    "clinical table search query and clinical facet list for matching the target table directly. "
+    "clinical table search query and 2-4 concise clinical facet phrases for matching the target table directly. "
     "Return ONLY strict JSON with NO numbered Table/Figure references."
 )
 
 
 class RetrievalEngine:
-    """Unified wrapper over frozen local ONNX dense encoders and BM25Okapi lexical control."""
+    """Unified wrapper over pinned offline ONNX dense encoders and zero-LLM BM25Okapi."""
 
-    def __init__(self, name: str, query_prefix: str = ""):
+    def __init__(self, name: str, query_prefix: str = "", manifest: dict | None = None):
         self.name = name
         self.query_prefix = query_prefix
         self.is_lexical = name == "BM25Okapi"
         self._embedder = None
+        self.pinned_local_dir: str | None = None
         if not self.is_lexical:
+            if manifest is None or name not in (manifest.get("encoders") or {}):
+                raise ValueError(f"Offline pinned encoder directory missing in manifest for {name!r}")
+            self.pinned_local_dir = manifest["encoders"][name]["local_dir"]
             self._embedder = TextEmbedding(
                 model_name=name,
-                cache_dir=get_fastembed_cache_dir(),
+                specific_model_path=self.pinned_local_dir,
+                local_files_only=True,
             )
 
     def encode_docs(self, texts: list[str]) -> Any:
@@ -687,124 +1239,387 @@ class RetrievalEngine:
         return (doc_index @ qv).astype(np.float64)
 
 
-def _deterministic_rank(uids: list[str], scores: np.ndarray) -> list[tuple[str, float]]:
-    """Shared deterministic ranking with strict (-score, uid) tie-breaking."""
-    paired = [(uids[i], float(scores[i])) for i in range(len(uids))]
-    paired.sort(key=lambda x: (-round(x[1], 10), x[0]))
+def _deterministic_rank_chunks(chunks: list[dict], scores: np.ndarray) -> list[tuple[dict, float]]:
+    """Shared deterministic ranking with strict (-score, chunk_id) tie-breaking."""
+    paired = [(chunks[i], float(scores[i])) for i in range(len(chunks))]
+    paired.sort(key=lambda x: (-round(x[1], 10), x[0]["chunk_id"]))
     return paired
 
 
-def _terminal_select(
+def _address_table_chunks(
     *,
-    read_table_uids: list[str],
-    table_units_by_uid: dict[str, dict],
-    q0_scores: dict[str, float],
-    frontier_scores: dict[str, float] | None,
-    frontier_facets: list[str],
-    k_out: int = K_OUT_DEPLOY,
-) -> tuple[list[str], list[dict]]:
-    """Shared terminal type-gate (tables only) + deterministic (-c_d, uid) selector."""
-    scored_rows: list[dict] = []
-    facet_tok_sets = [_salient_tokens(f) for f in frontier_facets if _salient_tokens(f)]
-    for uid in read_table_uids:
-        u = table_units_by_uid[uid]
-        assert u["kind"] == "table", f"TYPE_GATE_VIOLATION: non-table {uid} entered terminal selector"
-        base_q0 = q0_scores[uid]
-        f_sim = frontier_scores[uid] if frontier_scores is not None else base_q0
-        # Primary-zone facet verification bonus (deterministic, same across all 3 arms!)
-        prim_toks = parser_mod._norm_tokens(render_table_primary_text(u))
-        facet_cov = (
-            sum(1 for ft in facet_tok_sets if ft.issubset(prim_toks)) / len(facet_tok_sets)
-            if facet_tok_sets
-            else 0.0
-        )
-        # Shared scoring rule across all arms: when frontier is non-empty, blend frontier + q0 + primary-zone facet check
-        if frontier_scores is not None:
-            final_score = 0.55 * f_sim + 0.30 * base_q0 + 0.15 * facet_cov
+    table_chunks: list[dict],
+    addr_scores: np.ndarray,
+    max_chunk_reads: int,
+) -> list[dict]:
+    """Select up to max_chunk_reads <=512-token table chunks:
+    covers top-scoring chunk of distinct tables first, then continuation chunks if budget remains."""
+    ranked = _deterministic_rank_chunks(table_chunks, addr_scores)
+    selected: list[dict] = []
+    seen_tables: set[str] = set()
+    deferred: list[dict] = []
+    for ch, _ in ranked:
+        if len(selected) >= max_chunk_reads:
+            break
+        uid = ch["unit_uid"]
+        if uid not in seen_tables:
+            seen_tables.add(uid)
+            selected.append(ch)
         else:
-            final_score = 0.85 * base_q0 + 0.15 * facet_cov
-        scored_rows.append(
-            {
-                "uid": uid,
-                "final_score": round(final_score, 8),
-                "q0_sim": round(base_q0, 6),
-                "frontier_sim": round(f_sim, 6),
-                "facet_cov": round(facet_cov, 6),
-            }
-        )
-    scored_rows.sort(key=lambda r: (-r["final_score"], r["uid"]))
-    return [r["uid"] for r in scored_rows[:k_out]], scored_rows
+            deferred.append(ch)
+    for ch in deferred:
+        if len(selected) >= max_chunk_reads:
+            break
+        selected.append(ch)
+    return selected
 
 
-def _exact_prefix_hit(top_k: list[str], gold_set: set[str], h_needed: int) -> bool:
-    """Table 4-8 #2 offline prefix consistency L_{1:h} = p* (exact top-h prefix match)."""
-    return h_needed > 0 and len(top_k) >= h_needed and set(top_k[:h_needed]).issubset(gold_set)
+def _compute_frozen_table_scores(table_uids: list[str], table_chunks: list[dict], q0_chunk_scores: np.ndarray) -> dict[str, float]:
+    """ONE frozen arm-independent base content score c_d(q_0, T) = max_{c in chunks(T)} sim(q_0, c)."""
+    best: dict[str, float] = {uid: -1e9 for uid in table_uids}
+    for ch, sc in zip(table_chunks, q0_chunk_scores):
+        uid = ch["unit_uid"]
+        f_sc = float(sc)
+        if f_sc > best[uid]:
+            best[uid] = f_sc
+    return best
 
 
-def _classify_failure(
+def _ordered_gold_prefix(gold_set: set[str], frozen_c_d: dict[str, float], k_out: int = K_OUT_DEPLOY) -> list[str]:
+    """Independently constructed ordered gold prefix p* under the EXACT frozen (-c_d(q_0, d), UID) order."""
+    h_needed = min(k_out, len(gold_set))
+    ordered = sorted(gold_set, key=lambda u: (-round(frozen_c_d[u], 10), u))
+    return ordered[:h_needed]
+
+
+def _verify_returned_table_certificate(
     *,
-    hit: bool,
-    gold_set: set[str],
+    table_uid: str,
+    returned_chunks: list[dict],
+    q0: str,
+    q0_contract: dict,
+    active_spec: dict | None,
+) -> dict:
+    """SHARED deterministic post-read eligibility gate operating STRICTLY on returned chunk text!
+    ZERO access to unread chunks or full table rows! NEVER re-ranks candidates — returns boolean
+    certification decision + auditable evidence trace.
+    """
+    assert returned_chunks, f"Cannot verify unread table {table_uid}"
+    assert all(ch["kind"] == "table" and ch["unit_uid"] == table_uid for ch in returned_chunks)
+    returned_primary = " ".join(ch["primary_text"] for ch in returned_chunks if ch.get("primary_text")).strip()
+    caption_title = returned_chunks[0].get("caption_title", "")
+    prim_toks = parser_mod._norm_tokens(returned_primary)
+    prim_stems = _stem_set(prim_toks)
+    cap_toks = parser_mod._norm_tokens(caption_title)
+
+    # 1. Explicit negative contrast exclusion (e.g. PMC-04 "as distinct from video utility for trainees")
+    excl = set(q0_contract.get("excluded_contrast_tokens") or [])
+    if excl and excl.issubset(cap_toks):
+        return {
+            "uid": table_uid,
+            "certified": False,
+            "reason": "excluded_contrast_in_returned_caption",
+            "n_facets_supported": 0,
+            "n_facets_total": 0,
+        }
+
+    # 2. Check qualification against active_spec (Arm 1: Hop-1 frontier, Arm 2: donor frontier, Arm 3: rewrite)
+    if active_spec and active_spec.get("evidence_supported"):
+        frame = str(active_spec.get("target_frame_type") or "other").lower()
+        # Symmetric frame contradiction check on returned caption title
+        if caption_title:
+            if frame == "baseline" and STAT_TEST_OR_OUTCOME_ONLY_RE.search(caption_title) and not BASELINE_FRAME_RE.search(caption_title):
+                return {
+                    "uid": table_uid,
+                    "certified": False,
+                    "reason": "frame_contradiction_baseline_vs_outcome_caption",
+                    "n_facets_supported": 0,
+                    "n_facets_total": len(active_spec.get("key_facets") or []),
+                }
+            if frame == "safety" and BASELINE_FRAME_RE.search(caption_title) and not SAFETY_FRAME_RE.search(caption_title):
+                return {
+                    "uid": table_uid,
+                    "certified": False,
+                    "reason": "frame_contradiction_safety_vs_baseline_caption",
+                    "n_facets_supported": 0,
+                    "n_facets_total": len(active_spec.get("key_facets") or []),
+                }
+
+        valid_facets = [f for f in (active_spec.get("key_facets") or []) if _salient_tokens(f)]
+        if valid_facets:
+            n_hit = 0
+            matched_facets: list[str] = []
+            for f in valid_facets:
+                f_stems = _stem_set(_salient_tokens(f))
+                req = max(1, math.ceil(0.60 * len(f_stems)))
+                if len(f_stems & prim_stems) >= req:
+                    n_hit += 1
+                    matched_facets.append(f)
+            min_required_facets = max(1, math.ceil(0.50 * len(valid_facets)))
+            cert = n_hit >= min_required_facets
+            return {
+                "uid": table_uid,
+                "certified": cert,
+                "reason": "certified_active_facets" if cert else "insufficient_active_facet_support",
+                "n_facets_supported": n_hit,
+                "n_facets_total": len(valid_facets),
+                "matched_facets": matched_facets,
+            }
+
+        # Active spec had search_query without structured facets
+        sq_stems = _stem_set(_salient_tokens(active_spec.get("search_query") or ""))
+        overlap = len(sq_stems & prim_stems) / max(1, len(sq_stems)) if sq_stems else 0.0
+        cert = bool(sq_stems) and overlap >= 0.35
+        return {
+            "uid": table_uid,
+            "certified": cert,
+            "reason": "certified_active_query" if cert else "insufficient_active_query_support",
+            "n_facets_supported": int(cert),
+            "n_facets_total": 1 if sq_stems else 0,
+            "query_overlap": round(overlap, 4),
+        }
+
+    # 3. Shared empty-frontier fallback (identical for Arm 1 & Arm 2 when fallback triggered!)
+    q_stems = _stem_set(_salient_tokens(q0))
+    q_overlap = len(q_stems & prim_stems) / max(1, len(q_stems)) if q_stems else 0.0
+    cert = bool(q_stems) and q_overlap >= 0.35
+    return {
+        "uid": table_uid,
+        "certified": cert,
+        "reason": "certified_q0_fallback" if cert else "insufficient_q0_fallback_support",
+        "n_facets_supported": 0,
+        "n_facets_total": 0,
+        "q0_overlap": round(q_overlap, 4),
+    }
+
+
+def _shared_terminal_select(
+    *,
+    read_chunks: list[dict],
+    frozen_c_d: dict[str, float],
+    q0: str,
+    q0_contract: dict,
+    active_spec: dict | None,
+    k_out: int = K_OUT_DEPLOY,
+) -> dict:
+    """P0-1 + P0-2 compliant terminal selector:
+    1. Groups ONLY actually returned chunks by table UID (zero unread table access!).
+    2. Applies ONE shared deterministic post-read eligibility gate to produce certified set R_cert.
+    3. Sorts R_cert STRICTLY by the pre-frozen arm-independent (-c_d(q_0, T), T) order!
+    4. Permits short certified deliveries (|L| <= k_out, including |L|=1 or |L|=0 abstention).
+    5. Also computes unfiltered addressing-only ordering over all read tables under (-c_d(q_0, T), T).
+    """
+    chunks_by_uid: dict[str, list[dict]] = {}
+    for ch in read_chunks:
+        chunks_by_uid.setdefault(ch["unit_uid"], []).append(ch)
+    read_table_uids = list(chunks_by_uid.keys())
+
+    cert_traces: list[dict] = []
+    certified_uids: list[str] = []
+    for uid in read_table_uids:
+        tr = _verify_returned_table_certificate(
+            table_uid=uid,
+            returned_chunks=chunks_by_uid[uid],
+            q0=q0,
+            q0_contract=q0_contract,
+            active_spec=active_spec,
+        )
+        tr["frozen_c_d"] = round(frozen_c_d[uid], 8)
+        cert_traces.append(tr)
+        if tr["certified"]:
+            certified_uids.append(uid)
+
+    # STRICT frozen (-c_d(q_0, T), T) ordering — ZERO arm-specific re-ranking!
+    certified_sorted = sorted(certified_uids, key=lambda u: (-round(frozen_c_d[u], 10), u))
+    delivered_L = certified_sorted[:k_out]
+
+    # Unfiltered addressing-only diagnostic under EXACT SAME frozen (-c_d(q_0, T), T)
+    unfiltered_sorted = sorted(read_table_uids, key=lambda u: (-round(frozen_c_d[u], 10), u))
+    addressing_only_L = unfiltered_sorted[:k_out]
+
+    return {
+        "read_table_uids": read_table_uids,
+        "certified_table_uids": certified_sorted,
+        "delivered_L": delivered_L,
+        "addressing_only_L": addressing_only_L,
+        "certification_traces": cert_traces,
+    }
+
+
+def _evaluate_delivery_metrics(
+    *,
+    delivered_L: list[str],
+    addressing_only_L: list[str],
     read_table_uids: list[str],
-    top_k_out: list[str],
-    table_units_by_uid: dict[str, dict],
+    gold_set: set[str],
+    p_star: list[str],
+) -> dict:
+    """Exact sequence-level prefix consistency + true full-list zero-leakage (ZERO hardcoding!)."""
+    h_needed = len(p_star)
+    # P0-1: STRICT ordered sequence equality L_{1:h} == p*
+    ordered_prefix_hit = h_needed > 0 and len(delivered_L) >= h_needed and delivered_L[:h_needed] == p_star
+    # P0-2: TRUE full-list zero-leakage check + offending UIDs
+    offending_leak_uids = [u for u in delivered_L if u not in gold_set]
+    zero_out_of_set_emission = len(offending_leak_uids) == 0
+    non_empty_clean_delivery = len(delivered_L) > 0 and zero_out_of_set_emission
+    clean_abstention = len(delivered_L) == 0
+    # Strict joint endpoint (Proposal Table 4-4): ordered prefix match AND zero out-of-set leakage in L!
+    strict_certified_prefix_hit = ordered_prefix_hit and zero_out_of_set_emission
+    # Diagnostics
+    addressing_only_ordered_prefix_hit = (
+        h_needed > 0 and len(addressing_only_L) >= h_needed and addressing_only_L[:h_needed] == p_star
+    )
+    gold_prefix_in_reads = h_needed > 0 and set(p_star).issubset(set(read_table_uids))
+    top1_hit = bool(delivered_L and delivered_L[0] == p_star[0]) if p_star else False
+    full_gold_recall_in_L = gold_set.issubset(set(delivered_L))
+    return {
+        "ordered_prefix_hit": int(ordered_prefix_hit),
+        "strict_certified_prefix_hit": int(strict_certified_prefix_hit),
+        "full_list_L_zero_leakage": bool(non_empty_clean_delivery),
+        "zero_out_of_set_emission": bool(zero_out_of_set_emission),
+        "clean_abstention": bool(clean_abstention),
+        "offending_leak_uids": offending_leak_uids,
+        "addressing_only_ordered_prefix_hit": int(addressing_only_ordered_prefix_hit),
+        "gold_prefix_in_reads": int(gold_prefix_in_reads),
+        "top1_hit": int(top1_hit),
+        "full_gold_recall_in_L": int(full_gold_recall_in_L),
+    }
+
+
+def _classify_failure_v2(
+    *,
+    metrics: dict,
+    p_star: list[str],
+    gold_set: set[str],
+    read_chunks: list[dict],
+    certified_uids: list[str],
+    delivered_L: list[str],
+    q0: str,
 ) -> str:
-    """4-way failure attribution taxonomy."""
-    if hit:
+    """Auditable failure attribution taxonomy with genuinely reachable 'unknown' (Proposal Table 4-3)."""
+    if metrics["strict_certified_prefix_hit"]:
         return "none_success"
-    read_set = set(read_table_uids)
-    # 1. Did we even read enough gold tables within the read budget?
-    h_needed = min(K_OUT_DEPLOY, len(gold_set))
-    if len(gold_set & read_set) < h_needed:
+    if metrics["ordered_prefix_hit"] and not metrics["zero_out_of_set_emission"]:
+        return "terminal_tail_leakage"
+    read_table_set = {ch["unit_uid"] for ch in read_chunks}
+    if not set(p_star).issubset(read_table_set):
         return "addressing_miss"
-    # 2. Gold table(s) WERE read, but not placed in L_{1:h}: check if usurping table shares high clinical overlap
-    chosen_wrong = [u for u in top_k_out[:h_needed] if u not in gold_set]
-    gold_toks = set().union(*(parser_mod._norm_tokens(render_table_primary_text(table_units_by_uid[g])) for g in gold_set))
-    for w in chosen_wrong:
-        w_toks = parser_mod._norm_tokens(render_table_primary_text(table_units_by_uid[w]))
-        overlap = len(gold_toks & w_toks) / max(1, len(gold_toks | w_toks))
-        if overlap >= 0.20:
-            return "intra_sentence_relation_misbinding"
-    return "terminal_selection_or_leakage"
+
+    # All p_star tables WERE read (at least 1 chunk each). Inspect returned chunks ONLY!
+    chunks_by_uid: dict[str, list[dict]] = {}
+    for ch in read_chunks:
+        chunks_by_uid.setdefault(ch["unit_uid"], []).append(ch)
+
+    cert_set = set(certified_uids)
+    # Did a wrong table get certified and displace p_star, sharing q0 subject terms (role misbinding)?
+    wrong_delivered = [u for u in delivered_L if u not in gold_set]
+    q_stems = _stem_set(_salient_tokens(q0))
+    if wrong_delivered:
+        for w in wrong_delivered:
+            w_text = " ".join(c["primary_text"] for c in chunks_by_uid.get(w, []))
+            w_stems = _stem_set(_salient_tokens(w_text))
+            if q_stems and (len(q_stems & w_stems) / len(q_stems)) >= 0.40:
+                return "intra_sentence_relation_misbinding"
+        if set(p_star).issubset(cert_set):
+            return "terminal_selection_or_leakage"
+
+    # If p_star was read AND certified, yet still failed prefix (wrong order or displaced)
+    if set(p_star).issubset(cert_set):
+        return "terminal_selection_or_leakage"
+
+    # p_star was read, NOT certified: check if gold table had unread continuation chunks or ambiguous rejection
+    gold_had_unread_chunks = any(
+        len(chunks_by_uid.get(g, [])) < chunks_by_uid[g][0]["total_chunks_for_unit"]
+        for g in p_star
+        if g in chunks_by_uid and chunks_by_uid[g]
+    )
+    if gold_had_unread_chunks or len(delivered_L) == 0:
+        # Cannot uniquely isolate whether unread tail rows or certificate strictness caused failure
+        return "unknown"
+    return "unknown"
 
 
-def extract_frontier_with_llm(llm: LocalPinnedLLM, pmcid: str, unit_uid: str, q0: str, unit_text: str) -> dict:
+def extract_frontier_with_llm(llm: LocalPinnedLLM, pmcid: str, chunk_id: str, q0: str, chunk_text: str) -> dict:
     prompt = (
         f"Clinical Query q_0: {q0}\n"
-        f"Retrieved Narrative Passage: {unit_text}\n\n"
-        "Extract ONLY concrete clinical clues stated EXPLICITLY in the Retrieved Narrative Passage "
+        f"Retrieved Narrative Chunk ({chunk_id}): {chunk_text}\n\n"
+        "Extract ONLY NEW concrete clinical clues stated EXPLICITLY in the Retrieved Narrative Chunk "
         "(specific endpoints, statistical tests, subgroups, drugs/arms, scores, or demographic metrics) "
         "that pinpoint the exact target table answering q_0. Do NOT copy or paraphrase q_0. "
-        "Use natural space-separated clinical phrases (never snake_case). "
-        "If the passage has no concrete evidence clues for q_0, set evidence_supported to false.\n"
+        "Provide 2 to 4 short natural space-separated clinical phrases in key_facets (never snake_case). "
+        "If the passage chunk has no concrete new evidence clues for q_0, set evidence_supported to false.\n"
         "Return strict JSON (NO table/figure numbers):\n"
         '{"passage_evidence_query": "...", "key_facets": ["phrase 1", "phrase 2"], '
         '"target_frame_type": "baseline|efficacy|safety|subgroup|other", "evidence_supported": true}'
     )
     res = llm.call_json(
-        role_tag=f"frontier_E_v2:{pmcid}:{unit_uid}",
+        role_tag=f"frontier_E_v3:{pmcid}:{chunk_id}",
         system_prompt=FRONTIER_SYSTEM,
         user_prompt=prompt,
         max_tokens=220,
     )["parsed"]
+
     sq = re.sub(r"_+", " ", str(res.get("passage_evidence_query") or res.get("search_query") or "")).strip()
     facets = [
         re.sub(r"_+", " ", str(x)).strip()
         for x in (res.get("key_facets") or [])
         if isinstance(x, str) and x.strip()
-    ][:5]
+    ][:4]
     supported = bool(res.get("evidence_supported", bool(sq or facets)))
-    if not supported:
-        sq = ""
-        facets = []
     frame = str(res.get("target_frame_type", "other") or "other").strip().lower()
     if frame not in ("baseline", "efficacy", "safety", "subgroup", "other"):
         frame = "other"
+
+    # P1-S8 anti-q0-parroting enforcement: reject search_query identical to q0 without novel passage terms!
+    q0_stems = _stem_set(_salient_tokens(q0))
+    chunk_stems = _stem_set(_salient_tokens(chunk_text))
+    grounded_facets: list[str] = []
+    for f in facets:
+        f_stems = _stem_set(_salient_tokens(f))
+        if f_stems and (f_stems & chunk_stems):
+            grounded_facets.append(f)
+
+    sq_stems = _stem_set(_salient_tokens(sq))
+    novel_sq_stems = (sq_stems & chunk_stems) - q0_stems
+    parroted = _normalize_ws(sq) == _normalize_ws(q0) or (bool(sq_stems) and not novel_sq_stems)
+    if parroted:
+        # Rebuild search_query strictly from passage-grounded facets rather than parroted q_0!
+        sq = " ".join(grounded_facets).strip()
+
+    if not supported or (not grounded_facets and not novel_sq_stems):
+        return {
+            **EMPTY_FRONTIER,
+            "target_frame_type": frame,
+            "parroted_q0_rejected": bool(parroted),
+        }
+
     return {
         "search_query": sq,
-        "key_facets": facets,
+        "key_facets": grounded_facets,
         "target_frame_type": frame,
-        "evidence_supported": supported and bool(sq or facets),
+        "evidence_supported": True,
+        "parroted_q0_rejected": bool(parroted),
+    }
+
+
+def extract_frontier_lexical_zero_llm(q0: str, chunk_text: str) -> dict:
+    """100% ZERO-LLM lexical Hop-1 frontier extractor for BM25Okapi secondary ablation (P1-S8)."""
+    q0_stems = _stem_set(_salient_tokens(q0))
+    raw_toks = [
+        t for t in re.findall(r"[a-z][a-z0-9\-]{2,}", re.sub(r"\[(?:XREF|CITE|NUM|LABEL|REF|PTR)\]", " ", chunk_text.lower()))
+        if t not in CLINICAL_STOPWORDS
+    ]
+    novel_counts = Counter(t for t in raw_toks if _norm_stem(t) not in q0_stems)
+    top_terms = [t for t, _ in sorted(novel_counts.items(), key=lambda kv: (-kv[1], -len(kv[0]), kv[0]))[:4]]
+    if not top_terms:
+        return {**EMPTY_FRONTIER, "lexical_zero_llm": True}
+    frame = "baseline" if BASELINE_FRAME_RE.search(chunk_text) else ("safety" if SAFETY_FRAME_RE.search(chunk_text) else "efficacy")
+    return {
+        "search_query": " ".join(top_terms),
+        "key_facets": top_terms[:3],
+        "target_frame_type": frame,
+        "evidence_supported": True,
+        "lexical_zero_llm": True,
     }
 
 
@@ -812,38 +1627,98 @@ def rewrite_q0_with_llm(llm: LocalPinnedLLM, pmcid: str, q0: str, masked_title: 
     prompt = (
         f"Paper Title: {masked_title}\n"
         f"Clinical Query q_0: {q0}\n\n"
-        "Rewrite and expand q_0 into a direct clinical table search query and concise clinical facets "
-        "(using ONLY the title and q_0 above; zero body reads, NO table/figure numbers).\n"
+        "Rewrite and expand q_0 into a direct clinical table search query and 2-4 concise clinical "
+        "facets (using ONLY the title and q_0 above; zero body reads, NO table/figure numbers).\n"
         "Return strict JSON:\n"
-        '{"rewritten_query": "...", "key_facets": ["facet1", "facet2"]}'
+        '{"rewritten_query": "...", "key_facets": ["facet 1", "facet 2"], '
+        '"target_frame_type": "baseline|efficacy|safety|subgroup|other"}'
     )
     res = llm.call_json(
-        role_tag=f"rewrite_E:{pmcid}",
+        role_tag=f"rewrite_E_v2:{pmcid}",
         system_prompt=REWRITE_SYSTEM,
         user_prompt=prompt,
         max_tokens=220,
     )["parsed"]
-    rq = str(res.get("rewritten_query", "") or "").strip() or q0
-    facets = [str(x).strip() for x in (res.get("key_facets") or []) if isinstance(x, str) and x.strip()][:5]
-    return {"rewritten_query": rq, "key_facets": facets}
+    rq = re.sub(r"_+", " ", str(res.get("rewritten_query", "") or "")).strip() or q0
+    facets = [
+        re.sub(r"_+", " ", str(x)).strip()
+        for x in (res.get("key_facets") or [])
+        if isinstance(x, str) and x.strip()
+    ][:4]
+    frame = str(res.get("target_frame_type", "other") or "other").strip().lower()
+    if frame not in ("baseline", "efficacy", "safety", "subgroup", "other"):
+        frame = "baseline" if BASELINE_FRAME_RE.search(q0) else ("safety" if SAFETY_FRAME_RE.search(q0) else "efficacy")
+    return {
+        "search_query": rq,
+        "rewritten_query": rq,
+        "key_facets": facets,
+        "target_frame_type": frame,
+        "evidence_supported": True,
+    }
 
 
-def select_donor_frontier(pmcid: str, own_frontier: dict, donor_bank: list[dict]) -> dict:
-    """Deterministic type- and cardinality-matched donor frontier from a DIFFERENT paper."""
-    others = [d for d in donor_bank if d["pmcid"] != pmcid and d["frontier"]["evidence_supported"]]
-    if not others:
-        others = [d for d in donor_bank if d["pmcid"] != pmcid]
+def rewrite_q0_lexical_zero_llm(q0: str, masked_title: str) -> dict:
+    """100% ZERO-LLM lexical single-step rewrite (q0 + masked_title only) for BM25Okapi (P1-S8)."""
+    q_toks = _salient_tokens(q0)
+    t_toks = [t for t in sorted(_salient_tokens(masked_title)) if _norm_stem(t) not in _stem_set(q_toks)]
+    facets = sorted(q_toks)[:2] + t_toks[:2]
+    rq = f"{q0} {' '.join(t_toks[:5])}".strip()
+    frame = "baseline" if BASELINE_FRAME_RE.search(q0) else ("safety" if SAFETY_FRAME_RE.search(q0) else "efficacy")
+    return {
+        "search_query": rq,
+        "rewritten_query": rq,
+        "key_facets": facets[:4],
+        "target_frame_type": frame,
+        "evidence_supported": True,
+        "lexical_zero_llm": True,
+    }
+
+
+def select_exact_symmetric_donor(pmcid: str, own_frontier: dict, donor_bank: list[dict]) -> dict:
+    """P1-S6: Exact (target_frame_type, len(key_facets)) distinct-paper donor match.
+    If Arm 1 lacks support OR no exact distinct donor exists, signals symmetric empty-frontier
+    fallback for BOTH Arm 1 and Arm 2!
+    """
+    if not own_frontier.get("evidence_supported"):
+        return {
+            "exact_match_found": False,
+            "symmetric_fallback_required": True,
+            "reason": "arm1_empty_frontier_fallback",
+            "donor_pmcid": None,
+            "donor_frame_type": None,
+            "donor_n_facets": 0,
+            "frontier": dict(EMPTY_FRONTIER),
+        }
+
     own_frame = own_frontier["target_frame_type"]
     own_k = len(own_frontier["key_facets"])
-    # Sort deterministically by: exact frame match, smallest |k - own_k|, hash(pmcid + donor_pmcid)
-    def sort_key(entry: dict) -> tuple:
-        f_match = 0 if entry["frontier"]["target_frame_type"] == own_frame else 1
-        k_diff = abs(len(entry["frontier"]["key_facets"]) - own_k)
-        tie = hashlib.sha256(f"{pmcid}:{entry['pmcid']}".encode("utf-8")).hexdigest()
-        return (f_match, k_diff, tie)
+    exact_candidates = [
+        d
+        for d in donor_bank
+        if d["pmcid"] != pmcid
+        and d["frontier"].get("evidence_supported")
+        and d["frontier"]["target_frame_type"] == own_frame
+        and len(d["frontier"]["key_facets"]) == own_k
+    ]
+    if not exact_candidates:
+        return {
+            "exact_match_found": False,
+            "symmetric_fallback_required": True,
+            "reason": f"no_exact_distinct_donor_for_frame={own_frame}_k={own_k}",
+            "donor_pmcid": None,
+            "donor_frame_type": None,
+            "donor_n_facets": 0,
+            "frontier": dict(EMPTY_FRONTIER),
+        }
 
-    chosen = min(others, key=sort_key)
+    chosen = min(
+        exact_candidates,
+        key=lambda e: hashlib.sha256(f"{pmcid}:{e['pmcid']}".encode("utf-8")).hexdigest(),
+    )
     return {
+        "exact_match_found": True,
+        "symmetric_fallback_required": False,
+        "reason": "exact_frame_and_cardinality_distinct_donor",
         "donor_pmcid": chosen["pmcid"],
         "donor_frame_type": chosen["frontier"]["target_frame_type"],
         "donor_n_facets": len(chosen["frontier"]["key_facets"]),
@@ -851,569 +1726,951 @@ def select_donor_frontier(pmcid: str, own_frontier: dict, donor_bank: list[dict]
     }
 
 
+def _summarize_paired(left: list[int], right: list[int], n_plan: int) -> dict:
+    n11 = sum(1 for a, b in zip(left, right) if a == 1 and b == 1)
+    n10 = sum(1 for a, b in zip(left, right) if a == 1 and b == 0)
+    n01 = sum(1 for a, b in zip(left, right) if a == 0 and b == 1)
+    n00 = sum(1 for a, b in zip(left, right) if a == 0 and b == 0)
+    return stats_mod.evaluate_gate1b(
+        b_follow_only=n10,
+        c_rewrite_only=n01,
+        both_pass=n11,
+        both_fail=n00,
+        epsilon=0.05,
+        w_star=0.08,
+        n_plan=n_plan,
+        r_min=R_MIN_THRESHOLD,
+    )
+
+
 def evaluate_gate1b_for_engine(
     *,
     engine: RetrievalEngine,
     admitted_items: list[tuple[dict, dict]],
     llm: LocalPinnedLLM,
-    donor_bank: list[dict] | None = None,
-    build_donor_bank: bool = False,
-    n_plan_override: int = 30,
-) -> tuple[dict, list[dict]]:
-    """Run paired 3-Arm Gate 1B deployment (B_read=4, k_out=2) + Dual-Track diagnostic for one encoder."""
-    paper_indices: dict[str, dict] = {}
-    arm1_frontiers_for_bank: list[dict] = []
+    bge_tok: FrozenBgeTokenizer,
+    donor_bank: list[dict] | None,
+    build_donor_bank: bool,
+    n_plan: int,
+    run_dual_track_matrix: bool = False,
+) -> tuple[dict, list[dict], dict[str, dict]]:
+    """Run paired 3-Arm Gate 1B deployment (B_read=4, k_out=2, true <=512 BGE-token chunks)
+    + optional genuine 2x2 Dual-Track Oracle/Crossed attribution matrix.
+    Returns (summary, produced_donor_bank, reusable_paper_cache_for_stage5).
+    """
+    # P1-S6: Strict enforcement — NEVER silently construct donor bank when build_donor_bank=False!
+    if not build_donor_bank and donor_bank is None:
+        raise ValueError(
+            f"MANDATORY_DONOR_BANK_MISSING: engine={engine.name} requires a pre-frozen donor_bank when build_donor_bank=False"
+        )
 
-    # Pass 1: Build per-paper zero-leak indexes and execute Arm 1 (natural Hop-1) + Arm 3 (rewrite)
+    llm_live_before = llm.live_calls
+    llm_hits_before = llm.cache_hits
+
+    paper_cache: dict[str, dict] = {}
+    arm1_frontiers_for_bank: list[dict] = []
     interim: list[dict] = []
+
+    # Pass 1: Build <=512 BGE-token chunk indexes and execute Hop-1 + Arm 3 rewrite
     for paper, q_rec in admitted_items:
         pmcid = paper["pmcid"]
         q0 = q_rec["query_q0"]
+        q0_contract = parser_mod.parse_query_role_contract(q0)
         asel = paper["anchor_selection"]
         gold_set = set(asel["target_uids"])
-        h_needed = min(K_OUT_DEPLOY, len(gold_set))
+        gold_anchor_uid = asel["selected_anchor_uid"]
 
-        # Narrative candidate units for Hop-1 (exclude tables & figures; strict 512-tok cap & zero-leak check!)
+        # Addressable <=512 BGE-token narrative chunks
         narr_units = [u for u in paper["units"] if u["kind"] in ("paragraph", "abstract")]
-        narr_uids = [u["uid"] for u in narr_units]
-        narr_blocks = [truncate_read_block(u["masked_text"], MAX_READ_TOKENS) for u in narr_units]
-        narr_texts = [b[0] for b in narr_blocks]
-        narr_toks = {narr_uids[i]: narr_blocks[i][1] for i in range(len(narr_uids))}
+        narr_chunks: list[dict] = []
+        for u in narr_units:
+            narr_chunks.extend(build_narrative_chunks(u, bge_tok))
+        narr_texts = [c["text"] for c in narr_chunks]
 
-        # Table candidate pool D_q (strict 512-tok cap & zero-leak check on ALL table units!)
+        # Addressable <=512 BGE-token structured table chunks (T_d*)
         table_units = [u for u in paper["units"] if u["kind"] == "table"]
         table_uids = [u["uid"] for u in table_units]
-        table_by_uid = {u["uid"]: u for u in table_units}
-        table_blocks = [render_table_block(u) for u in table_units]
-        table_texts = [b[0] for b in table_blocks]
-        table_toks = {table_uids[i]: table_blocks[i][1] for i in range(len(table_uids))}
-
-        # Full-list L zero-leakage assertion across EVERY indexed narrative & table unit!
-        leak_streams = {f"N:{narr_uids[i]}": narr_texts[i] for i in range(len(narr_uids))}
-        leak_streams.update({f"T:{table_uids[i]}": table_texts[i] for i in range(len(table_uids))})
-        leak_streams["q0"] = q0
-        parser_mod.assert_zero_stream_leaks(leak_streams, context_id=f"{engine.name}:{pmcid}")
+        table_chunks: list[dict] = []
+        for u in table_units:
+            table_chunks.extend(build_table_structured_chunks(u, bge_tok))
+        table_texts = [c["text"] for c in table_chunks]
 
         narr_index = engine.encode_docs(narr_texts)
         table_index = engine.encode_docs(table_texts)
 
-        # Score narrative pool & table pool with q0
-        narr_scores = engine.score_query(q0, narr_index, len(narr_uids))
-        narr_ranked = _deterministic_rank(narr_uids, narr_scores)
-        table_q0_arr = engine.score_query(q0, table_index, len(table_uids))
-        table_q0_map = {table_uids[i]: float(table_q0_arr[i]) for i in range(len(table_uids))}
+        narr_scores = engine.score_query(q0, narr_index, len(narr_chunks))
+        narr_ranked = _deterministic_rank_chunks(narr_chunks, narr_scores)
 
-        # Natural Hop-1 Read (Read #1 of B_read=4)
-        hop1_uid = narr_ranked[0][0]
-        hop1_text = narr_texts[narr_uids.index(hop1_uid)]
-        hop1_toks = narr_toks[hop1_uid]
-        gold_anchor_uid = asel["selected_anchor_uid"]
-        hop1_rank_of_gold = next((r + 1 for r, (u, _) in enumerate(narr_ranked) if u == gold_anchor_uid), -1)
-        hop1_exact_hit = hop1_uid == gold_anchor_uid
+        table_q0_chunk_scores = engine.score_query(q0, table_index, len(table_chunks))
+        frozen_c_d = _compute_frozen_table_scores(table_uids, table_chunks, table_q0_chunk_scores)
+        p_star = _ordered_gold_prefix(gold_set, frozen_c_d, K_OUT_DEPLOY)
 
-        # Arm 1: Frontier Extraction via frozen E(q0, hop1_text)
-        arm1_frontier = extract_frontier_with_llm(llm, pmcid, hop1_uid, q0, hop1_text)
-        arm1_frontiers_for_bank.append({"pmcid": pmcid, "frontier": arm1_frontier})
+        # Optional flat table chunks (T_d_hat) for 2x2 Dual-Track matrix on primary encoder
+        flat_bundle: dict | None = None
+        if run_dual_track_matrix:
+            flat_chunks: list[dict] = []
+            for u in table_units:
+                flat_chunks.extend(build_table_flat_chunks(u, bge_tok))
+            flat_texts = [c["text"] for c in flat_chunks]
+            flat_index = engine.encode_docs(flat_texts)
+            flat_q0_scores = engine.score_query(q0, flat_index, len(flat_chunks))
+            flat_c_d = _compute_frozen_table_scores(table_uids, flat_chunks, flat_q0_scores)
+            flat_p_star = _ordered_gold_prefix(gold_set, flat_c_d, K_OUT_DEPLOY)
+            flat_bundle = {
+                "table_chunks": flat_chunks,
+                "table_index": flat_index,
+                "q0_chunk_scores": flat_q0_scores,
+                "frozen_c_d": flat_c_d,
+                "p_star": flat_p_star,
+            }
 
-        # Track 1 Oracle Frontier Diagnostic: E(q0, gold_anchor_text)
-        gold_anchor_text = narr_texts[narr_uids.index(gold_anchor_uid)]
-        oracle_frontier = (
-            arm1_frontier
-            if hop1_exact_hit
-            else extract_frontier_with_llm(llm, pmcid, gold_anchor_uid, q0, gold_anchor_text)
+        # Natural Hop-1 Read (Read #1 of B_read=4): top-1 narrative chunk (<=512 BGE tokens!)
+        hop1_chunk = narr_ranked[0][0]
+        hop1_exact_hit = hop1_chunk["unit_uid"] == gold_anchor_uid
+        hop1_rank_of_gold = next(
+            (r + 1 for r, (ch, _) in enumerate(narr_ranked) if ch["unit_uid"] == gold_anchor_uid),
+            -1,
         )
 
-        # Arm 3: Single-step Rewrite via frozen E(q0, masked_title) — ZERO Hop-1 peek!
-        arm3_rewrite = rewrite_q0_with_llm(llm, pmcid, q0, paper["masked_title"])
+        # Arm 1 frontier & Arm 3 rewrite (ZERO LLM calls for BM25Okapi!)
+        if engine.is_lexical:
+            arm1_raw_frontier = extract_frontier_lexical_zero_llm(q0, hop1_chunk["text"])
+            arm3_rewrite = rewrite_q0_lexical_zero_llm(q0, paper["masked_title"])
+        else:
+            arm1_raw_frontier = extract_frontier_with_llm(llm, pmcid, hop1_chunk["chunk_id"], q0, hop1_chunk["text"])
+            arm3_rewrite = rewrite_q0_with_llm(llm, pmcid, q0, paper["masked_title"])
 
-        paper_indices[pmcid] = {
-            "narr_uids": narr_uids,
-            "narr_texts": narr_texts,
-            "narr_toks": narr_toks,
-            "narr_ranked": narr_ranked,
+        arm1_frontiers_for_bank.append({"pmcid": pmcid, "frontier": arm1_raw_frontier})
+
+        # Gold anchor lead chunk for Oracle Track-1 token accounting
+        gold_anchor_chunk = next((c for c in narr_chunks if c["unit_uid"] == gold_anchor_uid), hop1_chunk)
+
+        paper_cache[pmcid] = {
+            "paper": paper,
+            "q_rec": q_rec,
+            "q0": q0,
+            "q0_contract": q0_contract,
+            "gold_set": gold_set,
+            "p_star": p_star,
+            "narr_chunks": narr_chunks,
+            "narr_index": narr_index,
+            "narr_ranked_q0": narr_ranked,
             "table_uids": table_uids,
-            "table_by_uid": table_by_uid,
-            "table_toks": table_toks,
+            "table_chunks": table_chunks,
             "table_index": table_index,
-            "table_q0_map": table_q0_map,
+            "table_q0_chunk_scores": table_q0_chunk_scores,
+            "frozen_c_d": frozen_c_d,
+            "flat_bundle": flat_bundle,
         }
         interim.append(
             {
-                "paper": paper,
-                "q_rec": q_rec,
-                "gold_set": gold_set,
-                "h_needed": h_needed,
-                "hop1_uid": hop1_uid,
-                "hop1_toks": hop1_toks,
+                "pmcid": pmcid,
+                "hop1_chunk": hop1_chunk,
+                "gold_anchor_chunk": gold_anchor_chunk,
                 "hop1_exact_hit": hop1_exact_hit,
                 "hop1_rank_of_gold": hop1_rank_of_gold,
-                "arm1_frontier": arm1_frontier,
-                "oracle_frontier": oracle_frontier,
+                "arm1_raw_frontier": arm1_raw_frontier,
                 "arm3_rewrite": arm3_rewrite,
             }
         )
-    llm.flush()
 
-    active_donor_bank = arm1_frontiers_for_bank if (build_donor_bank or donor_bank is None) else donor_bank
+    if not engine.is_lexical:
+        llm.flush()
+    else:
+        assert llm.live_calls == llm_live_before and llm.cache_hits == llm_hits_before, (
+            "ZERO_LLM_VIOLATION: BM25Okapi secondary ablation invoked LLM!"
+        )
 
-    # Pass 2: Score & execute ALL 3 arms + Track 1 Oracle under strict B_read=4, k_out=2!
+    active_donor_bank = arm1_frontiers_for_bank if build_donor_bank else donor_bank
+    assert active_donor_bank is not None
+
+    # Pass 2: Execute Arms 1, 2, 3 (+ 2x2 Dual-Track matrix if enabled)
     per_paper_rows: list[dict] = []
-    arm1_hits: list[int] = []
-    arm2_hits: list[int] = []
-    arm3_hits: list[int] = []
-    oracle_hits: list[int] = []
 
-    for row in interim:
-        paper = row["paper"]
-        pmcid = paper["pmcid"]
-        gold_set = row["gold_set"]
-        h_needed = row["h_needed"]
-        idx_obj = paper_indices[pmcid]
-        table_uids = idx_obj["table_uids"]
-        table_by_uid = idx_obj["table_by_uid"]
-        table_toks = idx_obj["table_toks"]
-        table_index = idx_obj["table_index"]
-        table_q0_map = idx_obj["table_q0_map"]
+    def execute_spec_arm(
+        *,
+        spec: dict | None,
+        hop1_chunk: dict | None,
+        table_chunks: list[dict],
+        table_index: Any,
+        q0_chunk_scores: np.ndarray,
+        frozen_c_d: dict[str, float],
+        p_star: list[str],
+        gold_set: set[str],
+        q0: str,
+        q0_contract: dict,
+        table_read_cap: int,
+        sigma_q_label: str,
+    ) -> dict:
+        used_fallback = not bool(spec and spec.get("evidence_supported"))
+        if not used_fallback and spec is not None:
+            addr_q = " ".join([spec.get("search_query", "")] + (spec.get("key_facets") or [])).strip()
+            f_scores = engine.score_query(addr_q, table_index, len(table_chunks))
+            addr_scores = 0.65 * f_scores + 0.35 * q0_chunk_scores
+        else:
+            addr_scores = q0_chunk_scores
 
-        def run_frontier_arm(frontier: dict, hop1_tok_count: int) -> dict:
-            # Shared empty-frontier fallback!
-            used_fallback = not frontier["evidence_supported"]
-            if not used_fallback:
-                f_q = " ".join([frontier["search_query"]] + frontier["key_facets"]).strip()
-                f_arr = engine.score_query(f_q, table_index, len(table_uids))
-                f_map = {table_uids[i]: float(f_arr[i]) for i in range(len(table_uids))}
-                comb = np.array([0.65 * f_map[u] + 0.35 * table_q0_map[u] for u in table_uids], dtype=np.float64)
-            else:
-                f_map = None
-                comb = np.array([table_q0_map[u] for u in table_uids], dtype=np.float64)
-
-            ranked = _deterministic_rank(table_uids, comb)
-            # 1 Hop-1 read + up to 3 table reads = B_read = 4!
-            read_tables = [u for u, _ in ranked[: min(B_READ_DEPLOY - 1, len(table_uids))]]
-            top_k, sel_rows = _terminal_select(
-                read_table_uids=read_tables,
-                table_units_by_uid=table_by_uid,
-                q0_scores=table_q0_map,
-                frontier_scores=f_map,
-                frontier_facets=frontier["key_facets"] if not used_fallback else [],
-                k_out=K_OUT_DEPLOY,
-            )
-            hit = _exact_prefix_hit(top_k, gold_set, h_needed)
-            top2_recall_hit = len(set(top_k) & gold_set) >= h_needed
-            top1_hit = bool(top_k and top_k[0] in gold_set)
-            tot_reads = 1 + len(read_tables)
-            tot_tokens = hop1_tok_count + sum(table_toks[u] for u in read_tables)
-            # Orthogonal dual-slot state machine (sigma_Q, sigma_R)
-            sigma_q = "acquired_via_read" if not used_fallback else "unacquired_fallback"
-            sigma_r = "verified_pass" if hit else ("budget_exhausted" if len(read_tables) < len(table_uids) else "pool_exhausted_miss")
-            return {
-                "hit": int(hit),
-                "top2_recall_hit": int(top2_recall_hit),
-                "top1_hit": int(top1_hit),
-                "top_k_out": top_k,
-                "read_tables": read_tables,
-                "total_reads": tot_reads,
-                "total_tokens": tot_tokens,
-                "used_empty_frontier_fallback": used_fallback,
-                "sigma_Q": sigma_q,
-                "sigma_R": sigma_r,
-                "failure_attribution": _classify_failure(
-                    hit=hit,
-                    gold_set=gold_set,
-                    read_table_uids=read_tables,
-                    top_k_out=top_k,
-                    table_units_by_uid=table_by_uid,
-                ),
-                "full_list_L_zero_leakage": True,
-            }
-
-        # Arm 1 (Natural Hop-1 + E frontier + 3 table reads = 4 reads)
-        res_arm1 = run_frontier_arm(row["arm1_frontier"], row["hop1_toks"])
-
-        # Track 1 Oracle Frontier (Gold anchor + E frontier + 3 table reads = 4 reads)
-        gold_a_toks = idx_obj["narr_toks"][paper["anchor_selection"]["selected_anchor_uid"]]
-        res_oracle = run_frontier_arm(row["oracle_frontier"], gold_a_toks)
-
-        # Arm 2 (Exact same Hop-1 read + mismatched donor frontier from D50 bank + 3 table reads = 4 reads)
-        donor_pick = select_donor_frontier(pmcid, row["arm1_frontier"], active_donor_bank)
-        donor_facets = donor_pick["frontier"]["key_facets"]
-        recipient_all_toks = set().union(*(parser_mod._norm_tokens(render_table_primary_text(u)) for u in table_by_uid.values()))
-        donor_toks = set().union(*(_salient_tokens(f) for f in donor_facets)) if donor_facets else set()
-        donor_zero_support = len(donor_toks & recipient_all_toks) == 0 if donor_toks else True
-        res_arm2 = run_frontier_arm(donor_pick["frontier"], row["hop1_toks"])
-        res_arm2["donor_pmcid"] = donor_pick["donor_pmcid"]
-        res_arm2["donor_zero_support_in_recipient"] = donor_zero_support
-
-        # Arm 3 (ZERO Hop-1 peek! Single-step rewrite + ALL 4 table reads directly in D_q = 4 reads)
-        rw = row["arm3_rewrite"]
-        rw_q = " ".join([rw["rewritten_query"]] + rw["key_facets"]).strip()
-        rw_arr = engine.score_query(rw_q, table_index, len(table_uids))
-        rw_map = {table_uids[i]: float(rw_arr[i]) for i in range(len(table_uids))}
-        rw_comb = np.array([0.65 * rw_map[u] + 0.35 * table_q0_map[u] for u in table_uids], dtype=np.float64)
-        rw_ranked = _deterministic_rank(table_uids, rw_comb)
-        arm3_read_tables = [u for u, _ in rw_ranked[: min(B_READ_DEPLOY, len(table_uids))]]
-        arm3_top_k, _ = _terminal_select(
-            read_table_uids=arm3_read_tables,
-            table_units_by_uid=table_by_uid,
-            q0_scores=table_q0_map,
-            frontier_scores=rw_map,
-            frontier_facets=rw["key_facets"],
+        read_t_chunks = _address_table_chunks(
+            table_chunks=table_chunks,
+            addr_scores=addr_scores,
+            max_chunk_reads=min(table_read_cap, len(table_chunks)),
+        )
+        sel = _shared_terminal_select(
+            read_chunks=read_t_chunks,
+            frozen_c_d=frozen_c_d,
+            q0=q0,
+            q0_contract=q0_contract,
+            active_spec=spec if not used_fallback else None,
             k_out=K_OUT_DEPLOY,
         )
-        arm3_hit = _exact_prefix_hit(arm3_top_k, gold_set, h_needed)
-        arm3_top2_recall = len(set(arm3_top_k) & gold_set) >= h_needed
-        arm3_top1 = bool(arm3_top_k and arm3_top_k[0] in gold_set)
-        res_arm3 = {
-            "hit": int(arm3_hit),
-            "top2_recall_hit": int(arm3_top2_recall),
-            "top1_hit": int(arm3_top1),
-            "top_k_out": arm3_top_k,
-            "read_tables": arm3_read_tables,
-            "total_reads": len(arm3_read_tables),
-            "total_tokens": sum(table_toks[u] for u in arm3_read_tables),
-            "sigma_Q": "query_only_rewrite_no_read",
-            "sigma_R": "verified_pass" if arm3_hit else ("budget_exhausted" if len(arm3_read_tables) < len(table_uids) else "pool_exhausted_miss"),
-            "failure_attribution": _classify_failure(
-                hit=arm3_hit,
-                gold_set=gold_set,
-                read_table_uids=arm3_read_tables,
-                top_k_out=arm3_top_k,
-                table_units_by_uid=table_by_uid,
-            ),
-            "full_list_L_zero_leakage": True,
+        m_eval = _evaluate_delivery_metrics(
+            delivered_L=sel["delivered_L"],
+            addressing_only_L=sel["addressing_only_L"],
+            read_table_uids=sel["read_table_uids"],
+            gold_set=gold_set,
+            p_star=p_star,
+        )
+        fail_attr = _classify_failure_v2(
+            metrics=m_eval,
+            p_star=p_star,
+            gold_set=gold_set,
+            read_chunks=read_t_chunks,
+            certified_uids=sel["certified_table_uids"],
+            delivered_L=sel["delivered_L"],
+            q0=q0,
+        )
+        tot_reads = (1 if hop1_chunk is not None else 0) + len(read_t_chunks)
+        tot_tokens = (hop1_chunk["bge_tokens"] if hop1_chunk is not None else 0) + sum(
+            c["bge_tokens"] for c in read_t_chunks
+        )
+        sigma_r = (
+            "verified_pass_clean"
+            if m_eval["strict_certified_prefix_hit"]
+            else (
+                "prefix_hit_with_tail_leak"
+                if m_eval["ordered_prefix_hit"]
+                else (
+                    "clean_abstention_no_cert"
+                    if m_eval["clean_abstention"]
+                    else ("budget_exhausted" if len(read_t_chunks) < len(table_chunks) else "pool_exhausted_miss")
+                )
+            )
+        )
+        return {
+            **m_eval,
+            "hit": m_eval["ordered_prefix_hit"],  # Primary Gate 1B ordered-prefix endpoint L_{1:h} == p*
+            "delivered_L": sel["delivered_L"],
+            "addressing_only_L": sel["addressing_only_L"],
+            "certified_table_uids": sel["certified_table_uids"],
+            "read_table_uids": sel["read_table_uids"],
+            "read_chunk_ids": ([hop1_chunk["chunk_id"]] if hop1_chunk is not None else [])
+            + [c["chunk_id"] for c in read_t_chunks],
+            "read_chunk_bge_tokens": ([hop1_chunk["bge_tokens"]] if hop1_chunk is not None else [])
+            + [c["bge_tokens"] for c in read_t_chunks],
+            "total_reads": tot_reads,
+            "total_bge_tokens": tot_tokens,
+            "used_empty_frontier_fallback": used_fallback,
+            "sigma_Q": sigma_q_label if not used_fallback else "unacquired_symmetric_fallback",
+            "sigma_R": sigma_r,
+            "failure_attribution": fail_attr,
+            "certification_traces": sel["certification_traces"],
         }
 
-        arm1_hits.append(res_arm1["hit"])
-        arm2_hits.append(res_arm2["hit"])
-        arm3_hits.append(res_arm3["hit"])
-        oracle_hits.append(res_oracle["hit"])
+    for row in interim:
+        pmcid = row["pmcid"]
+        pc = paper_cache[pmcid]
+        q_rec = pc["q_rec"]
+        q0 = pc["q0"]
+        q0_contract = pc["q0_contract"]
+        gold_set = pc["gold_set"]
+        p_star = pc["p_star"]
+        table_chunks = pc["table_chunks"]
+        table_index = pc["table_index"]
+        table_q0_chunk_scores = pc["table_q0_chunk_scores"]
+        frozen_c_d = pc["frozen_c_d"]
+
+        # P1-S6: Symmetric donor & fallback coupling between Arm 1 and Arm 2!
+        arm1_raw = row["arm1_raw_frontier"]
+        donor_pick = select_exact_symmetric_donor(pmcid, arm1_raw, active_donor_bank)
+        symmetric_fallback = donor_pick["symmetric_fallback_required"]
+        arm1_effective = dict(EMPTY_FRONTIER) if symmetric_fallback else arm1_raw
+        arm2_effective = dict(EMPTY_FRONTIER) if symmetric_fallback else donor_pick["frontier"]
+
+        # Arm 1 (Natural Hop-1 + effective frontier + up to 3 table chunk reads = B_read 4)
+        res_arm1 = execute_spec_arm(
+            spec=arm1_effective,
+            hop1_chunk=row["hop1_chunk"],
+            table_chunks=table_chunks,
+            table_index=table_index,
+            q0_chunk_scores=table_q0_chunk_scores,
+            frozen_c_d=frozen_c_d,
+            p_star=p_star,
+            gold_set=gold_set,
+            q0=q0,
+            q0_contract=q0_contract,
+            table_read_cap=B_READ_DEPLOY - 1,
+            sigma_q_label="acquired_via_hop1_read",
+        )
+        res_arm1["symmetric_fallback_applied"] = symmetric_fallback
+        res_arm1["symmetric_fallback_reason"] = donor_pick["reason"] if symmetric_fallback else None
+
+        # Arm 2 (Exact same Hop-1 chunk + exact frame/cardinality matched donor + up to 3 table chunk reads)
+        res_arm2 = execute_spec_arm(
+            spec=arm2_effective,
+            hop1_chunk=row["hop1_chunk"],
+            table_chunks=table_chunks,
+            table_index=table_index,
+            q0_chunk_scores=table_q0_chunk_scores,
+            frozen_c_d=frozen_c_d,
+            p_star=p_star,
+            gold_set=gold_set,
+            q0=q0,
+            q0_contract=q0_contract,
+            table_read_cap=B_READ_DEPLOY - 1,
+            sigma_q_label="mismatched_donor_frontier",
+        )
+        # Check donor support against recipient's returned chunks / primary chunks
+        donor_facets = arm2_effective.get("key_facets") or []
+        recipient_all_stems = set().union(*(_stem_set(_salient_tokens(c["primary_text"])) for c in table_chunks))
+        donor_stems = set().union(*(_stem_set(_salient_tokens(f)) for f in donor_facets)) if donor_facets else set()
+        res_arm2["donor_pmcid"] = donor_pick["donor_pmcid"]
+        res_arm2["donor_match_reason"] = donor_pick["reason"]
+        res_arm2["symmetric_fallback_applied"] = symmetric_fallback
+        res_arm2["donor_zero_support_in_recipient"] = (
+            (len(donor_stems & recipient_all_stems) == 0) if donor_stems else None
+        )
+
+        # Arm 3 (ZERO Hop-1 peek! Single-step rewrite + up to 4 table chunk reads = B_read 4)
+        res_arm3 = execute_spec_arm(
+            spec=row["arm3_rewrite"],
+            hop1_chunk=None,
+            table_chunks=table_chunks,
+            table_index=table_index,
+            q0_chunk_scores=table_q0_chunk_scores,
+            frozen_c_d=frozen_c_d,
+            p_star=p_star,
+            gold_set=gold_set,
+            q0=q0,
+            q0_contract=q0_contract,
+            table_read_cap=B_READ_DEPLOY,
+            sigma_q_label="query_only_rewrite_no_hop1",
+        )
+
+        # Genuine 2x2 Dual-Track Matrix (P1-S8): (S*, T_d*), (S*, T_d_hat), (S_hat, T_d*), (S_hat, T_d_hat)
+        dual_track: dict[str, dict] = {}
+        if run_dual_track_matrix and q_rec.get("frozen_S_star") and pc["flat_bundle"] is not None:
+            s_star = q_rec["frozen_S_star"]
+            fb = pc["flat_bundle"]
+            # (S*, T_d*): independently frozen gold span/bridge + structured JATS table chunks
+            dual_track["S_star_Td_star"] = execute_spec_arm(
+                spec=s_star,
+                hop1_chunk=row["gold_anchor_chunk"],
+                table_chunks=table_chunks,
+                table_index=table_index,
+                q0_chunk_scores=table_q0_chunk_scores,
+                frozen_c_d=frozen_c_d,
+                p_star=p_star,
+                gold_set=gold_set,
+                q0=q0,
+                q0_contract=q0_contract,
+                table_read_cap=B_READ_DEPLOY - 1,
+                sigma_q_label="oracle_frozen_S_star",
+            )
+            # (S*, T_d_hat): independently frozen gold span/bridge + flat unzoned table chunks
+            dual_track["S_star_Td_hat"] = execute_spec_arm(
+                spec=s_star,
+                hop1_chunk=row["gold_anchor_chunk"],
+                table_chunks=fb["table_chunks"],
+                table_index=fb["table_index"],
+                q0_chunk_scores=fb["q0_chunk_scores"],
+                frozen_c_d=fb["frozen_c_d"],
+                p_star=fb["p_star"],
+                gold_set=gold_set,
+                q0=q0,
+                q0_contract=q0_contract,
+                table_read_cap=B_READ_DEPLOY - 1,
+                sigma_q_label="oracle_frozen_S_star_flat_Td",
+            )
+            # (S_hat, T_d*): natural Arm 1 self-extracted frontier (raw, before donor fallback) + structured JATS
+            dual_track["S_hat_Td_star"] = execute_spec_arm(
+                spec=arm1_raw,
+                hop1_chunk=row["hop1_chunk"],
+                table_chunks=table_chunks,
+                table_index=table_index,
+                q0_chunk_scores=table_q0_chunk_scores,
+                frozen_c_d=frozen_c_d,
+                p_star=p_star,
+                gold_set=gold_set,
+                q0=q0,
+                q0_contract=q0_contract,
+                table_read_cap=B_READ_DEPLOY - 1,
+                sigma_q_label="natural_S_hat_structured_Td",
+            )
+            # (S_hat, T_d_hat): natural self-extracted frontier + flat unzoned table chunks
+            dual_track["S_hat_Td_hat"] = execute_spec_arm(
+                spec=arm1_raw,
+                hop1_chunk=row["hop1_chunk"],
+                table_chunks=fb["table_chunks"],
+                table_index=fb["table_index"],
+                q0_chunk_scores=fb["q0_chunk_scores"],
+                frozen_c_d=fb["frozen_c_d"],
+                p_star=fb["p_star"],
+                gold_set=gold_set,
+                q0=q0,
+                q0_contract=q0_contract,
+                table_read_cap=B_READ_DEPLOY - 1,
+                sigma_q_label="natural_S_hat_flat_Td",
+            )
 
         per_paper_rows.append(
             {
                 "pmcid": pmcid,
-                "n_tables": len(table_uids),
+                "authored_frame": q_rec["authored_frame"],
+                "gold_frame": q_rec["gold_frame"],
+                "n_tables": len(pc["table_uids"]),
+                "n_table_chunks": len(table_chunks),
+                "max_table_chunk_bge_tokens": max((c["bge_tokens"] for c in table_chunks), default=0),
                 "gold_target_uids": sorted(gold_set),
-                "h_needed": h_needed,
-                "hop1_uid": row["hop1_uid"],
-                "gold_anchor_uid": paper["anchor_selection"]["selected_anchor_uid"],
+                "ordered_gold_prefix_p_star": p_star,
+                "h_needed": len(p_star),
+                "is_multi_target": len(gold_set) >= 2,
+                "is_non_baseline": q_rec["gold_frame"] != "baseline_characteristics",
+                "hop1_chunk_id": row["hop1_chunk"]["chunk_id"],
+                "hop1_uid": row["hop1_chunk"]["unit_uid"],
+                "gold_anchor_uid": pc["paper"]["anchor_selection"]["selected_anchor_uid"],
                 "hop1_exact_hit": row["hop1_exact_hit"],
                 "hop1_rank_of_gold": row["hop1_rank_of_gold"],
-                "arm1_frontier": row["arm1_frontier"],
-                "arm3_rewrite": rw,
+                "arm1_raw_frontier": arm1_raw,
+                "arm1_effective_frontier": arm1_effective,
+                "arm2_effective_frontier": arm2_effective,
+                "arm3_rewrite": row["arm3_rewrite"],
                 "arm1": res_arm1,
                 "arm2": res_arm2,
                 "arm3": res_arm3,
-                "oracle_track1": res_oracle,
+                "dual_track": dual_track,
             }
         )
 
-    def summarize_paired(left: list[int], right: list[int], n_plan: int) -> dict:
-        n11 = sum(1 for a, b in zip(left, right) if a == 1 and b == 1)
-        n10 = sum(1 for a, b in zip(left, right) if a == 1 and b == 0)
-        n01 = sum(1 for a, b in zip(left, right) if a == 0 and b == 1)
-        n00 = sum(1 for a, b in zip(left, right) if a == 0 and b == 0)
-        return stats_mod.evaluate_gate1b(
-            b_follow_only=n10,
-            c_rewrite_only=n01,
-            both_pass=n11,
-            both_fail=n00,
-            epsilon=0.05,
-            w_star=0.08,
-            n_plan=n_plan,
-            r_min=R_MIN_THRESHOLD,
-        )
-
     m = len(per_paper_rows)
-    delta_deploy = summarize_paired(arm1_hits, arm3_hits, n_plan=n_plan_override)
-    delta_mech = summarize_paired(arm1_hits, arm2_hits, n_plan=n_plan_override)
-    oracle_vs_arm3 = summarize_paired(oracle_hits, arm3_hits, n_plan=n_plan_override)
 
-    def arm_stats(key: str) -> dict:
-        hits = sum(r[key]["hit"] for r in per_paper_rows)
-        top1 = sum(r[key]["top1_hit"] for r in per_paper_rows)
-        reads = [r[key]["total_reads"] for r in per_paper_rows]
-        toks = [r[key]["total_tokens"] for r in per_paper_rows]
-        fails = Counter(r[key]["failure_attribution"] for r in per_paper_rows if not r[key]["hit"])
+    def arm_stats_from_list(items: list[dict], accessor) -> dict:
+        n = len(items)
+        recs = [accessor(r) for r in items]
+        hits = sum(x["ordered_prefix_hit"] for x in recs)
+        strict_hits = sum(x["strict_certified_prefix_hit"] for x in recs)
+        clean_nonempty = sum(1 for x in recs if x["full_list_L_zero_leakage"])
+        zero_oos = sum(1 for x in recs if x["zero_out_of_set_emission"])
+        abstained = sum(1 for x in recs if x["clean_abstention"])
+        addr_only = sum(x["addressing_only_ordered_prefix_hit"] for x in recs)
+        gold_in_reads = sum(x["gold_prefix_in_reads"] for x in recs)
+        top1 = sum(x["top1_hit"] for x in recs)
+        reads = [x["total_reads"] for x in recs]
+        toks = [x["total_bge_tokens"] for x in recs]
+        fails = Counter(x["failure_attribution"] for x in recs if not x["strict_certified_prefix_hit"])
         return {
             "hits": hits,
-            "m": m,
-            "rate": round(hits / m, 6) if m else 0.0,
-            "rate_ppm": int(round(1_000_000 * hits / m)) if m else 0,
-            "wilson_95": [round(x, 6) for x in stats_mod.wilson_ci(hits, m)],
-            "top1_rate": round(top1 / m, 6) if m else 0.0,
+            "m": n,
+            "rate": round(hits / n, 6) if n else 0.0,
+            "rate_ppm": int(round(1_000_000 * hits / n)) if n else 0,
+            "wilson_95": [round(v, 6) for v in stats_mod.wilson_ci(hits, n)],
+            "strict_certified_prefix_hits": strict_hits,
+            "strict_certified_prefix_rate": round(strict_hits / n, 6) if n else 0.0,
+            "strict_certified_prefix_wilson_95": [round(v, 6) for v in stats_mod.wilson_ci(strict_hits, n)],
+            "full_list_L_zero_leakage_count": clean_nonempty,
+            "full_list_L_zero_leakage_rate": round(clean_nonempty / n, 6) if n else 0.0,
+            "zero_out_of_set_emission_count": zero_oos,
+            "zero_out_of_set_emission_rate": round(zero_oos / n, 6) if n else 0.0,
+            "clean_abstention_count": abstained,
+            "addressing_only_ordered_prefix_hits": addr_only,
+            "addressing_only_ordered_prefix_rate": round(addr_only / n, 6) if n else 0.0,
+            "gold_prefix_in_reads_count": gold_in_reads,
+            "gold_prefix_in_reads_rate": round(gold_in_reads / n, 6) if n else 0.0,
+            "top1_rate": round(top1 / n, 6) if n else 0.0,
             "mean_reads": round(float(np.mean(reads)), 3) if reads else 0.0,
             "mean_tokens": round(float(np.mean(toks)), 1) if toks else 0.0,
             "p95_tokens": round(float(np.percentile(toks, 95)), 1) if toks else 0.0,
             "failure_attribution_counts": dict(fails),
-            "full_list_L_zero_leakage_rate": 1.0,
         }
 
-    hop1_exact_rate = round(sum(1 for r in per_paper_rows if r["hop1_exact_hit"]) / m, 6) if m else 0.0
+    # Primary & Secondary paired comparisons
+    a1_ord = [r["arm1"]["ordered_prefix_hit"] for r in per_paper_rows]
+    a2_ord = [r["arm2"]["ordered_prefix_hit"] for r in per_paper_rows]
+    a3_ord = [r["arm3"]["ordered_prefix_hit"] for r in per_paper_rows]
+
+    a1_strict = [r["arm1"]["strict_certified_prefix_hit"] for r in per_paper_rows]
+    a2_strict = [r["arm2"]["strict_certified_prefix_hit"] for r in per_paper_rows]
+    a3_strict = [r["arm3"]["strict_certified_prefix_hit"] for r in per_paper_rows]
+
+    a1_addr = [r["arm1"]["addressing_only_ordered_prefix_hit"] for r in per_paper_rows]
+    a3_addr = [r["arm3"]["addressing_only_ordered_prefix_hit"] for r in per_paper_rows]
+
+    delta_deploy_ordered = _summarize_paired(a1_ord, a3_ord, n_plan=n_plan)
+    delta_deploy_strict = _summarize_paired(a1_strict, a3_strict, n_plan=n_plan)
+    delta_deploy_addr_only = _summarize_paired(a1_addr, a3_addr, n_plan=n_plan)
+    delta_mech_ordered = _summarize_paired(a1_ord, a2_ord, n_plan=n_plan)
+    delta_mech_strict = _summarize_paired(a1_strict, a2_strict, n_plan=n_plan)
+
+    # Pre-registered secondary diagnostic strata & their overlap (Decision 4a #1)
+    def stratum_block(rows: list[dict]) -> dict:
+        return {
+            "m": len(rows),
+            "arm1_ordered_hits": sum(r["arm1"]["ordered_prefix_hit"] for r in rows),
+            "arm3_ordered_hits": sum(r["arm3"]["ordered_prefix_hit"] for r in rows),
+            "arm1_strict_hits": sum(r["arm1"]["strict_certified_prefix_hit"] for r in rows),
+            "arm3_strict_hits": sum(r["arm3"]["strict_certified_prefix_hit"] for r in rows),
+            "paired_ordered": _summarize_paired(
+                [r["arm1"]["ordered_prefix_hit"] for r in rows],
+                [r["arm3"]["ordered_prefix_hit"] for r in rows],
+                n_plan=n_plan,
+            )
+            if rows
+            else None,
+            "paired_strict": _summarize_paired(
+                [r["arm1"]["strict_certified_prefix_hit"] for r in rows],
+                [r["arm3"]["strict_certified_prefix_hit"] for r in rows],
+                n_plan=n_plan,
+            )
+            if rows
+            else None,
+        }
+
+    baseline_rows = [r for r in per_paper_rows if not r["is_non_baseline"]]
+    non_baseline_rows = [r for r in per_paper_rows if r["is_non_baseline"]]
+    single_target_rows = [r for r in per_paper_rows if not r["is_multi_target"]]
+    multi_target_rows = [r for r in per_paper_rows if r["is_multi_target"]]
+    overlap_non_base_multi = [r for r in per_paper_rows if r["is_non_baseline"] and r["is_multi_target"]]
+
+    # Dual-track 2x2 summary
+    dual_track_summary: dict[str, Any] = {}
+    if run_dual_track_matrix and per_paper_rows and per_paper_rows[0]["dual_track"]:
+        for cell_k in ("S_star_Td_star", "S_star_Td_hat", "S_hat_Td_star", "S_hat_Td_hat"):
+            dual_track_summary[cell_k] = arm_stats_from_list(per_paper_rows, lambda r, ck=cell_k: r["dual_track"][ck])
+        dual_track_summary["oracle_S_star_Td_star_minus_arm3_ordered"] = _summarize_paired(
+            [r["dual_track"]["S_star_Td_star"]["ordered_prefix_hit"] for r in per_paper_rows],
+            a3_ord,
+            n_plan=n_plan,
+        )
+
+    matched_donors = [r for r in per_paper_rows if not r["arm2"]["symmetric_fallback_applied"]]
     donor_zero_rate = (
-        round(sum(1 for r in per_paper_rows if r["arm2"]["donor_zero_support_in_recipient"]) / m, 6) if m else 0.0
+        round(
+            sum(1 for r in matched_donors if r["arm2"]["donor_zero_support_in_recipient"]) / len(matched_donors),
+            6,
+        )
+        if matched_donors
+        else None
     )
 
     summary = {
         "encoder": engine.name,
+        "is_lexical_zero_llm": engine.is_lexical,
+        "llm_calls_used_in_engine": (llm.live_calls - llm_live_before) + (llm.cache_hits - llm_hits_before),
         "b_read": B_READ_DEPLOY,
         "k_out": K_OUT_DEPLOY,
+        "max_read_bge_tokens": MAX_READ_TOKENS,
         "m_admitted": m,
-        "hop1_exact_anchor_hit_rate": hop1_exact_rate,
-        "arm2_donor_zero_support_rate": donor_zero_rate,
+        "hop1_exact_anchor_hit_rate": round(sum(1 for r in per_paper_rows if r["hop1_exact_hit"]) / m, 6) if m else 0.0,
+        "arm2_exact_matched_pairs": len(matched_donors),
+        "arm2_symmetric_fallback_pairs": m - len(matched_donors),
+        "arm2_donor_zero_support_rate_among_matched": donor_zero_rate,
         "arms": {
-            "arm1_frontier_follow": arm_stats("arm1"),
-            "arm2_mismatched_donor": arm_stats("arm2"),
-            "arm3_single_step_rewrite": arm_stats("arm3"),
-            "track1_oracle_frontier": arm_stats("oracle_track1"),
+            "arm1_frontier_follow": arm_stats_from_list(per_paper_rows, lambda r: r["arm1"]),
+            "arm2_mismatched_donor": arm_stats_from_list(per_paper_rows, lambda r: r["arm2"]),
+            "arm3_single_step_rewrite": arm_stats_from_list(per_paper_rows, lambda r: r["arm3"]),
         },
-        "primary_delta_deploy_arm1_minus_arm3": delta_deploy,
-        "secondary_delta_mech_arm1_minus_arm2": delta_mech,
-        "diagnostic_oracle_minus_arm3": oracle_vs_arm3,
+        "primary_delta_deploy_arm1_minus_arm3": delta_deploy_ordered,
+        "strict_zero_leakage_delta_deploy_arm1_minus_arm3": delta_deploy_strict,
+        "diagnostic_addressing_only_delta_deploy_arm1_minus_arm3": delta_deploy_addr_only,
+        "secondary_delta_mech_arm1_minus_arm2": delta_mech_ordered,
+        "strict_zero_leakage_delta_mech_arm1_minus_arm2": delta_mech_strict,
+        "dual_track_2x2_attribution": dual_track_summary,
+        "pre_registered_secondary_strata": {
+            "baseline_characteristics": stratum_block(baseline_rows),
+            "non_baseline": stratum_block(non_baseline_rows),
+            "single_target": stratum_block(single_target_rows),
+            "multi_target": stratum_block(multi_target_rows),
+            "overlap_non_baseline_and_multi_target_count": len(overlap_non_base_multi),
+        },
         "per_paper": per_paper_rows,
     }
-    return summary, active_donor_bank
+    return summary, active_donor_bank, paper_cache
 
 
 # ---------------------------------------------------------------------------
-# Stage 5: Independent r=0-Onward Reread Budget Experiment (Paired M vs U)
+# Stage 5: Independent r=0-Onward Reread Budget Experiment (Reusing Stage 4 Embeddings!)
 # ---------------------------------------------------------------------------
 def run_independent_r_axis_experiment(
     *,
     engine: RetrievalEngine,
-    admitted_items: list[tuple[dict, dict]],
+    primary_paper_cache: dict[str, dict],
     llm: LocalPinnedLLM,
 ) -> dict:
-    """Fixed paper/pool/index/interface sweep over r in {0, 1, 2, 4, 6}, paired on
-    Condition U (unmaterialized q0) vs Condition M (pre-materialized q0_mat)."""
-    # Pre-encode each paper's narrative & table pools once (identical index across all r!)
-    cached_papers: list[dict] = []
-    for paper, q_rec in admitted_items:
-        pmcid = paper["pmcid"]
-        gold_set = set(paper["anchor_selection"]["target_uids"])
-        h_needed = min(K_OUT_DEPLOY, len(gold_set))
-
-        narr_units = [u for u in paper["units"] if u["kind"] in ("paragraph", "abstract")]
-        narr_uids = [u["uid"] for u in narr_units]
-        narr_blocks = [truncate_read_block(u["masked_text"], MAX_READ_TOKENS) for u in narr_units]
-        narr_texts = [b[0] for b in narr_blocks]
-        narr_toks = {narr_uids[i]: narr_blocks[i][1] for i in range(len(narr_uids))}
-
-        table_units = [u for u in paper["units"] if u["kind"] == "table"]
-        table_uids = [u["uid"] for u in table_units]
-        table_by_uid = {u["uid"]: u for u in table_units}
-        table_blocks = [render_table_block(u) for u in table_units]
-        table_texts = [b[0] for b in table_blocks]
-        table_toks = {table_uids[i]: table_blocks[i][1] for i in range(len(table_uids))}
-
-        narr_index = engine.encode_docs(narr_texts)
-        table_index = engine.encode_docs(table_texts)
-
-        # Narrative ranking for unmaterialized q0 (used for sequential extra reads 1..6)
+    """Fixed paper/pool/index/interface sweep over r in {0, 1, 2, 4, 6}, reusing Stage 4 primary
+    BGE-large chunk embeddings directly! Runs IDENTICAL certificate-first reread protocol on BOTH
+    Condition U (unmaterialized q0_u) and Condition M (pre-materialized q0_m) over the strict
+    paired unmaterialized-qualifier stratum!
+    """
+    paired_papers: list[dict] = []
+    for pmcid, pc in primary_paper_cache.items():
+        q_rec = pc["q_rec"]
+        # Strict paired qualifier stratum check (Stage 1 guarantees all admitted have unmaterialized qualifier)
+        if not q_rec.get("has_unmaterialized_qualifier"):
+            continue
         q0_u = q_rec["query_q0"]
         q0_m = q_rec["query_q0_prematerialized"]
-        narr_u_ranked = _deterministic_rank(narr_uids, engine.score_query(q0_u, narr_index, len(narr_uids)))
-        narr_m_ranked = _deterministic_rank(narr_uids, engine.score_query(q0_m, narr_index, len(narr_uids)))
+        bridge = q_rec["unmaterialized_bridge_qualifier"]
+        q0_m_contract = parser_mod.parse_query_role_contract(q0_m)
 
-        tq_u_arr = engine.score_query(q0_u, table_index, len(table_uids))
-        tq_m_arr = engine.score_query(q0_m, table_index, len(table_uids))
-        tq_u_map = {table_uids[i]: float(tq_u_arr[i]) for i in range(len(table_uids))}
-        tq_m_map = {table_uids[i]: float(tq_m_arr[i]) for i in range(len(table_uids))}
+        # Reuse Stage 4 narr_index, table_index, table_q0_chunk_scores, frozen_c_d, p_star directly!
+        narr_chunks = pc["narr_chunks"]
+        narr_index = pc["narr_index"]
+        table_chunks = pc["table_chunks"]
+        table_index = pc["table_index"]
+        tq_u_scores = pc["table_q0_chunk_scores"]
+        narr_u_ranked = pc["narr_ranked_q0"]
 
-        cached_papers.append(
+        # Only encode q0_m (1 tiny query vector per paper!) against the EXACT SAME Stage 4 chunk indexes!
+        narr_m_ranked = _deterministic_rank_chunks(narr_chunks, engine.score_query(q0_m, narr_index, len(narr_chunks)))
+        tq_m_scores = engine.score_query(q0_m, table_index, len(table_chunks))
+
+        # Pre-materialized starting spec for Condition M (explicitly given at r=0 without any narrative read!)
+        m_initial_spec = {
+            "search_query": bridge,
+            "key_facets": [bridge],
+            "target_frame_type": "baseline"
+            if q_rec["authored_frame"] == "baseline_characteristics"
+            else ("safety" if q_rec["authored_frame"] == "safety_or_secondary" else "efficacy"),
+            "evidence_supported": True,
+        }
+
+        paired_papers.append(
             {
                 "pmcid": pmcid,
                 "q0_u": q0_u,
                 "q0_m": q0_m,
-                "has_unmaterialized_qualifier": q_rec["has_unmaterialized_qualifier"],
-                "gold_set": gold_set,
-                "h_needed": h_needed,
-                "narr_uids": narr_uids,
-                "narr_texts": narr_texts,
-                "narr_toks": narr_toks,
+                "q0_u_contract": pc["q0_contract"],
+                "q0_m_contract": q0_m_contract,
+                "m_initial_spec": m_initial_spec,
+                "gold_set": pc["gold_set"],
+                "p_star": pc["p_star"],
+                "frozen_c_d": pc["frozen_c_d"],
+                "narr_chunks": narr_chunks,
                 "narr_u_ranked": narr_u_ranked,
                 "narr_m_ranked": narr_m_ranked,
-                "table_uids": table_uids,
-                "table_by_uid": table_by_uid,
-                "table_toks": table_toks,
+                "table_chunks": table_chunks,
                 "table_index": table_index,
-                "tq_u_map": tq_u_map,
-                "tq_m_map": tq_m_map,
+                "tq_u_scores": tq_u_scores,
+                "tq_m_scores": tq_m_scores,
             }
         )
 
-    # Pre-cache frontier extractions for up to top-6 narrative reads on Condition U (deterministic!)
-    # Certificate-first early stop: stop reading extra narrative passages as soon as a read yields
-    # an evidence_supported frontier with >= 1 clinical facet not yet in q0!
     tier_results: list[dict] = []
-    first_tier_u_ge_rmin: int | None = None
-    first_tier_m_ge_rmin: int | None = None
+
+    first_u_ord_point: int | None = None
+    first_u_ord_ci: int | None = None
+    first_m_ord_point: int | None = None
+    first_m_ord_ci: int | None = None
+
+    first_u_strict_point: int | None = None
+    first_u_strict_ci: int | None = None
+    first_m_strict_point: int | None = None
+    first_m_strict_ci: int | None = None
 
     for r_cap in R_SWEEP_TIERS:
-        u_hits: list[int] = []
-        m_hits: list[int] = []
-        u_extra_reads: list[int] = []
-        m_extra_reads: list[int] = []
-        u_total_reads: list[int] = []
-        m_total_reads: list[int] = []
-        u_tokens: list[int] = []
-        m_tokens: list[int] = []
-        u_fails: Counter[str] = Counter()
-        m_fails: Counter[str] = Counter()
+        u_traces: list[dict] = []
+        m_traces: list[dict] = []
 
-        for cp in cached_papers:
+        for cp in paired_papers:
             pmcid = cp["pmcid"]
-            table_uids = cp["table_uids"]
-            table_by_uid = cp["table_by_uid"]
-            table_toks = cp["table_toks"]
+            table_chunks = cp["table_chunks"]
             table_index = cp["table_index"]
             gold_set = cp["gold_set"]
-            h_needed = cp["h_needed"]
+            p_star = cp["p_star"]
+            frozen_c_d = cp["frozen_c_d"]
 
-            def eval_condition(q_start: str, tq_map: dict[str, float], narr_ranked: list[tuple[str, float]], pre_mat: bool) -> tuple[int, int, int, int, str]:
-                # Base table read cost = min(k_out, len(table_uids)) = 2 at r=0;
-                # extra narrative reads <= r_cap (stops immediately if pre-materialized OR once frontier certified!)
-                extra_used = 0
-                extra_toks = 0
-                acquired_queries: list[str] = []
-                acquired_facets: list[str] = []
-                if not pre_mat and r_cap > 0:
-                    q_base_toks = _salient_tokens(q_start)
-                    for cand_uid, _ in narr_ranked[: min(r_cap, len(narr_ranked))]:
-                        extra_used += 1
-                        c_idx = cp["narr_uids"].index(cand_uid)
-                        c_txt = cp["narr_texts"][c_idx]
-                        extra_toks += cp["narr_toks"][cand_uid]
-                        fr = extract_frontier_with_llm(llm, pmcid, cand_uid, q_start, c_txt)
-                        if fr["evidence_supported"]:
-                            acquired_queries.append(fr["search_query"])
-                            acquired_facets.extend(fr["key_facets"])
-                            # Certificate-first stop: novel clinical facet verified from passage!
-                            novel = set().union(*(_salient_tokens(f) for f in fr["key_facets"])) - q_base_toks if fr["key_facets"] else set()
-                            if novel:
+            def eval_condition(
+                *,
+                q_start: str,
+                q_contract: dict,
+                tq_scores: np.ndarray,
+                narr_ranked: list[tuple[dict, float]],
+                initial_spec: dict | None,
+            ) -> dict:
+                """IDENTICAL certificate-first reread protocol for BOTH U and M!
+                1. Base step (r=0): read top-k_out table chunks using starting query; certify returned chunks.
+                2. If NOT certified AND r_cap > 0: sequentially read up to r_cap extra narrative chunks,
+                   extract frontier, re-address top-k_out table chunks, and STOP EARLY as soon as at
+                   least one read table's RETURNED CHUNK passes the shared post-read certificate gate!
+                Every distinct chunk read (narrative or table) is charged ONCE with its exact BGE tokens.
+                """
+                seen_table_chunks: dict[str, dict] = {}
+                extra_narr_chunks: list[dict] = []
+
+                def read_tables_under(spec: dict | None) -> tuple[list[dict], dict]:
+                    if spec and spec.get("evidence_supported"):
+                        q_f = " ".join([spec.get("search_query", "")] + (spec.get("key_facets") or [])).strip()
+                        f_arr = engine.score_query(q_f, table_index, len(table_chunks))
+                        addr = 0.65 * f_arr + 0.35 * tq_scores
+                    else:
+                        addr = tq_scores
+                    step_chunks = _address_table_chunks(
+                        table_chunks=table_chunks,
+                        addr_scores=addr,
+                        max_chunk_reads=min(K_OUT_DEPLOY, len(table_chunks)),
+                    )
+                    for ch in step_chunks:
+                        seen_table_chunks[ch["chunk_id"]] = ch
+                    all_read_t = list(seen_table_chunks.values())
+                    sel = _shared_terminal_select(
+                        read_chunks=all_read_t,
+                        frozen_c_d=frozen_c_d,
+                        q0=q_start,
+                        q0_contract=q_contract,
+                        active_spec=spec,
+                        k_out=K_OUT_DEPLOY,
+                    )
+                    return all_read_t, sel
+
+                active_spec = initial_spec
+                all_read_t, sel = read_tables_under(active_spec)
+
+                # Certificate-first reread loop: runs identically for BOTH U and M if not yet certified!
+                if not sel["certified_table_uids"] and r_cap > 0:
+                    acquired_queries: list[str] = [initial_spec["search_query"]] if (initial_spec and initial_spec.get("search_query")) else []
+                    acquired_facets: list[str] = list(initial_spec["key_facets"]) if (initial_spec and initial_spec.get("key_facets")) else []
+                    active_frame = initial_spec.get("target_frame_type", "other") if initial_spec else "other"
+
+                    for ch, _ in narr_ranked[: min(r_cap, len(narr_ranked))]:
+                        extra_narr_chunks.append(ch)
+                        fr = extract_frontier_with_llm(llm, pmcid, ch["chunk_id"], q_start, ch["text"])
+                        if fr.get("evidence_supported"):
+                            if fr["search_query"]:
+                                acquired_queries.append(fr["search_query"])
+                            for f in fr["key_facets"]:
+                                if f not in acquired_facets:
+                                    acquired_facets.append(f)
+                            active_frame = fr["target_frame_type"]
+                            active_spec = {
+                                "search_query": " ".join(acquired_queries).strip(),
+                                "key_facets": acquired_facets[:6],
+                                "target_frame_type": active_frame,
+                                "evidence_supported": True,
+                            }
+                            all_read_t, sel = read_tables_under(active_spec)
+                            # True certificate-first stop: a RETURNED TABLE CHUNK passed verification!
+                            if sel["certified_table_uids"]:
                                 break
 
-                if acquired_queries:
-                    comb_q = " ".join(acquired_queries + acquired_facets).strip()
-                    f_arr = engine.score_query(comb_q, table_index, len(table_uids))
-                    f_map = {table_uids[i]: float(f_arr[i]) for i in range(len(table_uids))}
-                    comb = np.array([0.65 * f_map[u] + 0.35 * tq_map[u] for u in table_uids], dtype=np.float64)
-                else:
-                    f_map = None
-                    comb = np.array([tq_map[u] for u in table_uids], dtype=np.float64)
-
-                ranked_t = _deterministic_rank(table_uids, comb)
-                # Fixed terminal read cap for r-axis: read top-2 tables + emit top-2 (so r=0 has 0 extra reads!)
-                read_t = [u for u, _ in ranked_t[: min(K_OUT_DEPLOY, len(table_uids))]]
-                top_k, _ = _terminal_select(
-                    read_table_uids=read_t,
-                    table_units_by_uid=table_by_uid,
-                    q0_scores=tq_map,
-                    frontier_scores=f_map,
-                    frontier_facets=acquired_facets,
-                    k_out=K_OUT_DEPLOY,
-                )
-                hit = _exact_prefix_hit(top_k, gold_set, h_needed)
-                tot_reads = len(read_t) + extra_used
-                tot_toks = sum(table_toks[u] for u in read_t) + extra_toks
-                fail_attr = _classify_failure(
-                    hit=hit,
+                m_eval = _evaluate_delivery_metrics(
+                    delivered_L=sel["delivered_L"],
+                    addressing_only_L=sel["addressing_only_L"],
+                    read_table_uids=sel["read_table_uids"],
                     gold_set=gold_set,
-                    read_table_uids=read_t,
-                    top_k_out=top_k,
-                    table_units_by_uid=table_by_uid,
+                    p_star=p_star,
                 )
-                return int(hit), extra_used, tot_reads, tot_toks, fail_attr
+                fail_attr = _classify_failure_v2(
+                    metrics=m_eval,
+                    p_star=p_star,
+                    gold_set=gold_set,
+                    read_chunks=all_read_t,
+                    certified_uids=sel["certified_table_uids"],
+                    delivered_L=sel["delivered_L"],
+                    q0=q_start,
+                )
+                extra_used = len(extra_narr_chunks)
+                tot_reads = len(all_read_t) + extra_used
+                tot_toks = sum(c["bge_tokens"] for c in all_read_t) + sum(c["bge_tokens"] for c in extra_narr_chunks)
+                sigma_q = (
+                    "prematerialized_zero_extra"
+                    if (initial_spec is not None and extra_used == 0)
+                    else ("acquired_via_reread" if active_spec and active_spec.get("evidence_supported") else "unacquired")
+                )
+                sigma_r = (
+                    "verified_pass_clean"
+                    if m_eval["strict_certified_prefix_hit"]
+                    else ("prefix_hit_with_tail_leak" if m_eval["ordered_prefix_hit"] else ("clean_abstention" if m_eval["clean_abstention"] else "miss"))
+                )
+                return {
+                    "pmcid": pmcid,
+                    **m_eval,
+                    "delivered_L": sel["delivered_L"],
+                    "certified_table_uids": sel["certified_table_uids"],
+                    "extra_narrative_chunk_ids": [c["chunk_id"] for c in extra_narr_chunks],
+                    "read_table_chunk_ids": [c["chunk_id"] for c in all_read_t],
+                    "actual_extra_reads": extra_used,
+                    "actual_total_reads": tot_reads,
+                    "returned_bge_tokens": tot_toks,
+                    "sigma_Q": sigma_q,
+                    "sigma_R": sigma_r,
+                    "failure_attribution": fail_attr,
+                }
 
-            uh, ue, ut, utok, uf = eval_condition(cp["q0_u"], cp["tq_u_map"], cp["narr_u_ranked"], pre_mat=False)
-            mh, me, mt, mtok, mf = eval_condition(cp["q0_m"], cp["tq_m_map"], cp["narr_m_ranked"], pre_mat=True)
-            u_hits.append(uh)
-            m_hits.append(mh)
-            u_extra_reads.append(ue)
-            m_extra_reads.append(me)
-            u_total_reads.append(ut)
-            m_total_reads.append(mt)
-            u_tokens.append(utok)
-            m_tokens.append(mtok)
-            if not uh:
-                u_fails[uf] += 1
-            if not mh:
-                m_fails[mf] += 1
+            u_tr = eval_condition(
+                q_start=cp["q0_u"],
+                q_contract=cp["q0_u_contract"],
+                tq_scores=cp["tq_u_scores"],
+                narr_ranked=cp["narr_u_ranked"],
+                initial_spec=None,
+            )
+            m_tr = eval_condition(
+                q_start=cp["q0_m"],
+                q_contract=cp["q0_m_contract"],
+                tq_scores=cp["tq_m_scores"],
+                narr_ranked=cp["narr_m_ranked"],
+                initial_spec=cp["m_initial_spec"],
+            )
+            u_traces.append(u_tr)
+            m_traces.append(m_tr)
 
-        m = len(cached_papers)
-        u_rate = sum(u_hits) / m if m else 0.0
-        m_rate = sum(m_hits) / m if m else 0.0
-        if first_tier_u_ge_rmin is None and u_rate >= R_MIN_THRESHOLD:
-            first_tier_u_ge_rmin = r_cap
-        if first_tier_m_ge_rmin is None and m_rate >= R_MIN_THRESHOLD:
-            first_tier_m_ge_rmin = r_cap
+        m_cnt = len(paired_papers)
 
-        n10 = sum(1 for a, b in zip(m_hits, u_hits) if a == 1 and b == 0)
-        n01 = sum(1 for a, b in zip(m_hits, u_hits) if a == 0 and b == 1)
-        paired_mu = stats_mod.shan_wang_paired_ci(n10, n01, m)
+        def summarize_cond(traces: list[dict]) -> dict:
+            ord_hits = sum(t["ordered_prefix_hit"] for t in traces)
+            strict_hits = sum(t["strict_certified_prefix_hit"] for t in traces)
+            clean_ne = sum(1 for t in traces if t["full_list_L_zero_leakage"])
+            zero_oos = sum(1 for t in traces if t["zero_out_of_set_emission"])
+            ord_ci = stats_mod.wilson_ci(ord_hits, m_cnt)
+            strict_ci = stats_mod.wilson_ci(strict_hits, m_cnt)
+            extras = [t["actual_extra_reads"] for t in traces]
+            tots = [t["actual_total_reads"] for t in traces]
+            toks = [t["returned_bge_tokens"] for t in traces]
+            fails = Counter(t["failure_attribution"] for t in traces if not t["strict_certified_prefix_hit"])
+            return {
+                "hits": ord_hits,
+                "rate": round(ord_hits / m_cnt, 6) if m_cnt else 0.0,
+                "wilson_95": [round(x, 6) for x in ord_ci],
+                "clears_r_min_point": (ord_hits / m_cnt) >= R_MIN_THRESHOLD if m_cnt else False,
+                "clears_r_min_wilson_lower": ord_ci[0] >= R_MIN_THRESHOLD if m_cnt else False,
+                "strict_certified_prefix_hits": strict_hits,
+                "strict_certified_prefix_rate": round(strict_hits / m_cnt, 6) if m_cnt else 0.0,
+                "strict_certified_prefix_wilson_95": [round(x, 6) for x in strict_ci],
+                "strict_clears_r_min_point": (strict_hits / m_cnt) >= R_MIN_THRESHOLD if m_cnt else False,
+                "strict_clears_r_min_wilson_lower": strict_ci[0] >= R_MIN_THRESHOLD if m_cnt else False,
+                "full_list_L_zero_leakage_rate": round(clean_ne / m_cnt, 6) if m_cnt else 0.0,
+                "zero_out_of_set_emission_rate": round(zero_oos / m_cnt, 6) if m_cnt else 0.0,
+                "actual_extra_reads_mean": round(float(np.mean(extras)), 3) if extras else 0.0,
+                "actual_extra_reads_max": max(extras) if extras else 0,
+                "actual_total_reads_mean": round(float(np.mean(tots)), 3) if tots else 0.0,
+                "returned_tokens_mean": round(float(np.mean(toks)), 1) if toks else 0.0,
+                "returned_tokens_p95": round(float(np.percentile(toks, 95)), 1) if toks else 0.0,
+                "failure_attribution": dict(fails),
+            }
+
+        u_sum = summarize_cond(u_traces)
+        m_sum = summarize_cond(m_traces)
+
+        if first_u_ord_point is None and u_sum["clears_r_min_point"]:
+            first_u_ord_point = r_cap
+        if first_u_ord_ci is None and u_sum["clears_r_min_wilson_lower"]:
+            first_u_ord_ci = r_cap
+        if first_m_ord_point is None and m_sum["clears_r_min_point"]:
+            first_m_ord_point = r_cap
+        if first_m_ord_ci is None and m_sum["clears_r_min_wilson_lower"]:
+            first_m_ord_ci = r_cap
+
+        if first_u_strict_point is None and u_sum["strict_clears_r_min_point"]:
+            first_u_strict_point = r_cap
+        if first_u_strict_ci is None and u_sum["strict_clears_r_min_wilson_lower"]:
+            first_u_strict_ci = r_cap
+        if first_m_strict_point is None and m_sum["strict_clears_r_min_point"]:
+            first_m_strict_point = r_cap
+        if first_m_strict_ci is None and m_sum["strict_clears_r_min_wilson_lower"]:
+            first_m_strict_ci = r_cap
+
+        n10_ord = sum(1 for a, b in zip(m_traces, u_traces) if a["ordered_prefix_hit"] == 1 and b["ordered_prefix_hit"] == 0)
+        n01_ord = sum(1 for a, b in zip(m_traces, u_traces) if a["ordered_prefix_hit"] == 0 and b["ordered_prefix_hit"] == 1)
+        paired_mu_ord = stats_mod.shan_wang_paired_ci(n10_ord, n01_ord, m_cnt)
+
+        n10_str = sum(1 for a, b in zip(m_traces, u_traces) if a["strict_certified_prefix_hit"] == 1 and b["strict_certified_prefix_hit"] == 0)
+        n01_str = sum(1 for a, b in zip(m_traces, u_traces) if a["strict_certified_prefix_hit"] == 0 and b["strict_certified_prefix_hit"] == 1)
+        paired_mu_strict = stats_mod.shan_wang_paired_ci(n10_str, n01_str, m_cnt)
 
         tier_results.append(
             {
                 "r_cap": r_cap,
-                "m": m,
-                "unmaterialized_U": {
-                    "hits": sum(u_hits),
-                    "rate": round(u_rate, 6),
-                    "wilson_95": [round(x, 6) for x in stats_mod.wilson_ci(sum(u_hits), m)],
-                    "actual_extra_reads_mean": round(float(np.mean(u_extra_reads)), 3) if m else 0.0,
-                    "actual_extra_reads_max": max(u_extra_reads) if u_extra_reads else 0,
-                    "actual_total_reads_mean": round(float(np.mean(u_total_reads)), 3) if m else 0.0,
-                    "returned_tokens_mean": round(float(np.mean(u_tokens)), 1) if m else 0.0,
-                    "returned_tokens_p95": round(float(np.percentile(u_tokens, 95)), 1) if m else 0.0,
-                    "failure_attribution": dict(u_fails),
-                },
-                "prematerialized_M": {
-                    "hits": sum(m_hits),
-                    "rate": round(m_rate, 6),
-                    "wilson_95": [round(x, 6) for x in stats_mod.wilson_ci(sum(m_hits), m)],
-                    "actual_extra_reads_mean": round(float(np.mean(m_extra_reads)), 3) if m else 0.0,
-                    "actual_total_reads_mean": round(float(np.mean(m_total_reads)), 3) if m else 0.0,
-                    "returned_tokens_mean": round(float(np.mean(m_tokens)), 1) if m else 0.0,
-                    "returned_tokens_p95": round(float(np.percentile(m_tokens, 95)), 1) if m else 0.0,
-                    "failure_attribution": dict(m_fails),
-                },
-                "paired_M_minus_U": paired_mu,
-                "full_list_L_zero_leakage_rate": 1.0,
+                "m": m_cnt,
+                "unmaterialized_U": u_sum,
+                "prematerialized_M": m_sum,
+                "paired_M_minus_U_ordered": paired_mu_ord,
+                "paired_M_minus_U_strict": paired_mu_strict,
+                "per_query_traces": [
+                    {"pmcid": u_t["pmcid"], "U": u_t, "M": m_t}
+                    for u_t, m_t in zip(u_traces, m_traces)
+                ],
             }
         )
-    llm.flush()
 
+    llm.flush()
     return {
         "encoder": engine.name,
+        "reused_stage4_embeddings": True,
+        "paired_qualifier_stratum_m": len(paired_papers),
         "r_tiers": list(R_SWEEP_TIERS),
         "r_min_threshold": R_MIN_THRESHOLD,
-        "first_discrete_tier_U_ge_r_min": first_tier_u_ge_rmin,
-        "first_discrete_tier_M_ge_r_min": first_tier_m_ge_rmin,
+        "first_discrete_tier_U_ordered_point_ge_r_min": first_u_ord_point,
+        "first_discrete_tier_U_ordered_ci_lower_ge_r_min": first_u_ord_ci,
+        "first_discrete_tier_M_ordered_point_ge_r_min": first_m_ord_point,
+        "first_discrete_tier_M_ordered_ci_lower_ge_r_min": first_m_ord_ci,
+        "first_discrete_tier_U_strict_point_ge_r_min": first_u_strict_point,
+        "first_discrete_tier_U_strict_ci_lower_ge_r_min": first_u_strict_ci,
+        "first_discrete_tier_M_strict_point_ge_r_min": first_m_strict_point,
+        "first_discrete_tier_M_strict_ci_lower_ge_r_min": first_m_strict_ci,
         "tiers": tier_results,
     }
 
 
+# ---------------------------------------------------------------------------
+# Full Pipeline Entry
+# ---------------------------------------------------------------------------
 def run_full_wing2_pipeline(
     *,
     corpus_path: pathlib.Path,
     model_manifest_path: pathlib.Path,
     output_dir: pathlib.Path,
+    n_plan: int,
     llm_cache_path: pathlib.Path | None = None,
     donor_bank_in_path: pathlib.Path | None = None,
-    n_plan_override: int = 30,
+    donor_bank_expected_sha256: str | None = None,
+    build_donor_bank: bool = False,
+    verify_model_hashes: bool = True,
 ) -> dict:
+    if n_plan <= 0:
+        raise ValueError(f"Explicit positive n_plan is required; got {n_plan}")
+    if not build_donor_bank and donor_bank_in_path is None:
+        raise ValueError("Cycle 2 / non-builder runs MUST pass explicit --donor-bank (never silently build from test cohort!)")
+
     t0 = time.time()
     output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Stage 0: Verify pinned local Qwen + 3 ONNX encoders + BGE tokenizer offline
+    manifest = load_and_verify_model_manifest(model_manifest_path, verify_hashes=verify_model_hashes)
+    bge_tok = FrozenBgeTokenizer(manifest)
+
     corpus_bytes = corpus_path.read_bytes()
-    corpus_sha256 = "sha256:" + hashlib.sha256(corpus_bytes).hexdigest()
+    corpus_sha256 = sha256_bytes(corpus_bytes)
     corpus = json.loads(corpus_bytes.decode("utf-8"))
-
-    print(f"[Wing 2 Pipeline] Loaded {len(corpus['papers'])} papers from {corpus_path.name} ({corpus_sha256[:19]}...)", flush=True)
-
-    # Stage 2: Gate 1A (pure deterministic, pre-join commitment, runs on ALL papers)
-    print("[Stage 2] Running non-circular Gate 1A 5-rule compatibility...", flush=True)
-    gate1a = evaluate_gate1a_corpus(corpus)
+    fixed_n = int(corpus.get("fixed_cohort_size", len(corpus["papers"])))
     print(
-        f"  Gate 1A: decidable={gate1a['n_decidable']}/{gate1a['n_total']} | "
+        f"[Wing 2 Pipeline v2] Loaded {len(corpus['papers'])}/{fixed_n} papers from {corpus_path.name} "
+        f"({corpus_sha256[:19]}...) | BGE tok verified ({bge_tok.tokenizer_sha256[:12]}...)",
+        flush=True,
+    )
+
+    # Load and cryptographically verify donor bank if supplied
+    frozen_donor_bank: list[dict] | None = None
+    donor_bank_sha256: str | None = None
+    if donor_bank_in_path is not None:
+        db_bytes = donor_bank_in_path.read_bytes()
+        donor_bank_sha256 = sha256_bytes(db_bytes)
+        if donor_bank_expected_sha256 and donor_bank_sha256 != donor_bank_expected_sha256:
+            raise RuntimeError(f"Donor bank digest mismatch: {donor_bank_sha256} != {donor_bank_expected_sha256}")
+        frozen_donor_bank = json.loads(db_bytes.decode("utf-8"))
+
+    # Stage 2: Gate 1A (deterministic, disk-persisted pre-join predictions BEFORE opening gold!)
+    print("[Stage 2] Running non-circular Gate 1A 5-rule compatibility with disk pre-join commitment...", flush=True)
+    gate1a = evaluate_gate1a_corpus(corpus, output_dir=output_dir)
+    print(
+        f"  Gate 1A: decidable={gate1a['n_decidable']}/{gate1a['fixed_cohort_size_N']} | "
         f"in_pool_OR={gate1a['counts']['in_pool_or_compatible']} | "
         f"unique_OR_no_type={gate1a['counts']['uniquely_identifiable_or_without_type']} | "
         f"multi_OR={gate1a['counts']['multi_target_or']} | "
@@ -1421,94 +2678,149 @@ def run_full_wing2_pipeline(
         flush=True,
     )
 
-    # Stage 1: Blinded 2-stage q_0 authoring & independent verifier admission
+    # Stage 1: Unbiased single-question blinded authoring (identified Methods ONLY) + strict 4-part verifier
     llm = LocalPinnedLLM(
-        manifest_path=model_manifest_path,
+        manifest=manifest,
         cache_path=llm_cache_path or (output_dir / "llm_deterministic_cache.json"),
     )
-    decidable_papers = [p for p in corpus["papers"] if p["anchor_selection"]["status"] == "decidable"]
-    print(f"[Stage 1] Running blinded 2-stage q_0 authoring & verifier admission on {len(decidable_papers)} decidable papers...", flush=True)
-    q0_records = author_and_verify_blinded_q0(decidable_papers, llm)
+    decidable_papers = [
+        p
+        for p in corpus["papers"]
+        if p.get("record_status", "parsed_cc_by_ok") == "parsed_cc_by_ok"
+        and p["anchor_selection"]["status"] == "decidable"
+    ]
+    print(f"[Stage 1] Running unbiased single-q0 blinded authoring + strict 4-part verifier on {len(decidable_papers)} decidable papers...", flush=True)
+    q0_records = author_and_verify_blinded_q0(decidable_papers, llm, bge_tok)
     q0_by_pmcid = {r["pmcid"]: r for r in q0_records}
     admitted_items = [(p, q0_by_pmcid[p["pmcid"]]) for p in decidable_papers if q0_by_pmcid[p["pmcid"]]["admitted_gate1b"]]
     print(
         f"  Gate 1B admitted: {len(admitted_items)}/{len(decidable_papers)} decidable "
-        f"({100.0 * len(admitted_items) / max(1, len(corpus['papers'])):.1f}% of total corpus)",
+        f"({100.0 * len(admitted_items) / max(1, fixed_n):.1f}% of fixed N={fixed_n})",
         flush=True,
     )
 
-    # Stage 3 & 4: Primary encoder (BGE-large) + Secondary encoders (BGE-base, GTE-base, BM25)
-    frozen_donor_bank = json.loads(donor_bank_in_path.read_text(encoding="utf-8")) if donor_bank_in_path else None
-    print(f"[Stage 4] Running Gate 1B primary encoder ({PRIMARY_ENCODER})...", flush=True)
-    primary_engine = RetrievalEngine(PRIMARY_ENCODER, BGE_QUERY_PREFIX)
-    primary_gate1b, produced_donor_bank = evaluate_gate1b_for_engine(
+    # Stage 3 & 4: Primary encoder (BGE-large) + genuine 2x2 Dual-Track matrix
+    print(f"[Stage 4] Running Gate 1B primary encoder ({PRIMARY_ENCODER}) + 2x2 Dual-Track...", flush=True)
+    primary_engine = RetrievalEngine(PRIMARY_ENCODER, BGE_QUERY_PREFIX, manifest=manifest)
+    primary_gate1b, produced_donor_bank, primary_paper_cache = evaluate_gate1b_for_engine(
         engine=primary_engine,
         admitted_items=admitted_items,
         llm=llm,
+        bge_tok=bge_tok,
         donor_bank=frozen_donor_bank,
-        build_donor_bank=(frozen_donor_bank is None),
-        n_plan_override=n_plan_override,
+        build_donor_bank=build_donor_bank,
+        n_plan=n_plan,
+        run_dual_track_matrix=True,
     )
-    if frozen_donor_bank is None:
-        (output_dir / "frozen_d50_donor_bank.json").write_text(
-            json.dumps(produced_donor_bank, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
+    if build_donor_bank:
+        db_text = json.dumps(produced_donor_bank, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+        db_out = output_dir / "frozen_d50_donor_bank.json"
+        atomic_write_text(db_out, db_text)
+        donor_bank_sha256 = sha256_bytes(db_text.encode("utf-8"))
 
+    # Stage 5: Independent r=0..6 reread budget sweep REUSING Stage 4 primary BGE-large embeddings!
+    print(f"[Stage 5] Running independent r=0..6 reread sweep (reusing Stage 4 {PRIMARY_ENCODER} embeddings)...", flush=True)
+    r_axis = run_independent_r_axis_experiment(
+        engine=primary_engine,
+        primary_paper_cache=primary_paper_cache,
+        llm=llm,
+    )
+    # Free primary engine before loading secondary encoders to keep peak RAM low
+    del primary_paper_cache
+    del primary_engine
+    gc.collect()
+
+    # Secondary encoders (BGE-base, GTE-base) + 100% Zero-LLM BM25Okapi
     secondary_gate1b: dict[str, dict] = {}
     for enc_name, prefix in SECONDARY_ENCODERS + [("BM25Okapi", "")]:
         print(f"[Stage 4] Running Gate 1B secondary engine ({enc_name})...", flush=True)
-        sec_eng = RetrievalEngine(enc_name, prefix)
-        sec_res, _ = evaluate_gate1b_for_engine(
+        sec_eng = RetrievalEngine(enc_name, prefix, manifest=manifest)
+        is_bm25 = enc_name == "BM25Okapi"
+        sec_res, _, _ = evaluate_gate1b_for_engine(
             engine=sec_eng,
             admitted_items=admitted_items,
             llm=llm,
-            donor_bank=produced_donor_bank,
-            build_donor_bank=False,
-            n_plan_override=n_plan_override,
+            bge_tok=bge_tok,
+            donor_bank=None if is_bm25 else produced_donor_bank,
+            build_donor_bank=is_bm25,  # BM25 builds its own zero-LLM lexical donor bank
+            n_plan=n_plan,
+            run_dual_track_matrix=False,
         )
-        # Store compact secondary summary (drop per-paper verbose frontiers to keep JSON tidy)
-        sec_compact = {k: v for k, v in sec_res.items() if k != "per_paper"}
-        secondary_gate1b[enc_name] = sec_compact
+        secondary_gate1b[enc_name] = {k: v for k, v in sec_res.items() if k != "per_paper"}
+        del sec_eng
+        gc.collect()
 
-    # Stage 5: Independent r=0-onward reread budget sweep on primary encoder
-    print(f"[Stage 5] Running independent r=0..6 reread budget sweep ({PRIMARY_ENCODER})...", flush=True)
-    r_axis = run_independent_r_axis_experiment(
-        engine=primary_engine,
-        admitted_items=admitted_items,
-        llm=llm,
-    )
-
-    # Assurance calculation for n_plan & Decision 4a check (for Phase 28A-2 C400 launch!)
+    # Exact Multinomial Assurance Calculation for n_plan & Decision 4a (ZERO MC noise, full-range exact SW!)
     prim_cont = primary_gate1b["primary_delta_deploy_arm1_minus_arm3"]["contingency_2x2"]
     m_obs = max(1, prim_cont["m"])
     obs_s = (prim_cont["arm1_only_b_n10"] + prim_cont["arm3_only_c_n01"]) / m_obs
     obs_delta = (prim_cont["arm1_only_b_n10"] - prim_cont["arm3_only_c_n01"]) / m_obs
-    n_plan_est = stats_mod.plan_n_for_width_assurance(
+    projected_c400_decidable = int(round(400 * gate1a["n_decidable"] / max(1, fixed_n)))
+    projected_c400_admitted = int(round(400 * len(admitted_items) / max(1, fixed_n)))
+
+    print("[Decision 4a] Computing exact multinomial Shan-Wang width assurance...", flush=True)
+    n_plan_obs = stats_mod.plan_n_for_width_assurance(
         discordance_s=max(0.05, obs_s),
         delta_true=obs_delta,
         w_star=0.08,
         assurance=0.80,
     )
-    # Also compute conservative worst-case assurance at s + 0.10
     n_plan_conservative = stats_mod.plan_n_for_width_assurance(
         discordance_s=min(0.95, max(0.15, obs_s + 0.10)),
         delta_true=0.0,
         w_star=0.08,
         assurance=0.80,
     )
-    projected_c400_decidable = int(round(400 * gate1a["n_decidable"] / max(1, gate1a["n_total"])))
-    projected_c400_admitted = int(round(400 * len(admitted_items) / max(1, gate1a["n_total"])))
-    rec_n_plan = n_plan_est["recommended_n_plan"] or 400
-    decision_4a_needs_enriched = projected_c400_admitted < rec_n_plan
+    # Exact assurance at projected C400 m across discordance sensitivity grid
+    sens_grid: list[dict] = []
+    m_proj_eval = max(30, min(400, projected_c400_admitted))
+    for s_val in (0.15, 0.20, 0.25, 0.30, 0.35, 0.40):
+        a_res = stats_mod.exact_multinomial_width_assurance(
+            m=m_proj_eval,
+            discordance_s=s_val,
+            delta_true=0.0,
+            w_star=0.08,
+        )
+        sens_grid.append(
+            {
+                "discordance_s": s_val,
+                "m_evaluated": m_proj_eval,
+                "ci_engine": a_res["ci_engine"],
+                "exact_assurance": a_res["prob_half_width_le_w_star"],
+                "multinomial_mass_evaluated": a_res["multinomial_mass_evaluated"],
+            }
+        )
+
+    rec_n_plan_obs = n_plan_obs["recommended_n_plan"] or 400
+    rec_n_plan_cons = n_plan_conservative["recommended_n_plan"] or 400
+    decision_4a_needs_enriched_obs = projected_c400_admitted < rec_n_plan_obs
+    decision_4a_needs_enriched_cons = projected_c400_admitted < rec_n_plan_cons
 
     report = {
-        "schema_version": "Wing2PmcGate1abReport@v1",
+        "schema_version": "Wing2PmcGate1abReport@v2",
         "corpus_file": str(corpus_path),
         "corpus_sha256": corpus_sha256,
+        "fixed_cohort_size_N": fixed_n,
+        "explicit_n_plan": n_plan,
+        "donor_bank_sha256": donor_bank_sha256,
+        "primary_tokenizer": {
+            "encoder": PRIMARY_ENCODER,
+            "tokenizer_sha256": bge_tok.tokenizer_sha256,
+            "max_read_bge_tokens": MAX_READ_TOKENS,
+        },
         "model_manifest": {
+            "schema_version": manifest.get("schema_version", "wing2_model_manifest@v2"),
             "repo_id": llm.repo_id,
-            "manifest_sha256": llm.manifest_sha256,
+            "manifest_sha256": manifest["manifest_sha256"],
+            "llm_manifest_sha256": llm.manifest_sha256,
+            "pinned_encoders": {
+                k: {
+                    "hf_onnx_repo": v["hf_onnx_repo"],
+                    "snapshot_commit_sha": v["snapshot_commit_sha"],
+                    "files": v["files"],
+                }
+                for k, v in (manifest.get("encoders") or {}).items()
+            },
             "live_llm_calls": llm.live_calls,
             "cached_llm_hits": llm.cache_hits,
         },
@@ -1517,8 +2829,18 @@ def run_full_wing2_pipeline(
             "n_decidable_input": len(decidable_papers),
             "n_admitted_gate1b": len(admitted_items),
             "n_rejected_gate1b": len(decidable_papers) - len(admitted_items),
-            "n_with_unmaterialized_qualifier": sum(1 for r in q0_records if r["admitted_gate1b"] and r["has_unmaterialized_qualifier"]),
-            "slot_distribution": dict(Counter(r["selected_slot"] for r in q0_records if r["admitted_gate1b"])),
+            "rejection_reason_counts": dict(
+                Counter(r["rejection_reason"] for r in q0_records if not r["admitted_gate1b"])
+            ),
+            "n_with_unmaterialized_qualifier": sum(
+                1 for r in q0_records if r["admitted_gate1b"] and r["has_unmaterialized_qualifier"]
+            ),
+            "authored_frame_distribution_admitted": dict(
+                Counter(r["authored_frame"] for r in q0_records if r["admitted_gate1b"])
+            ),
+            "gold_frame_distribution_admitted": dict(
+                Counter(r["gold_frame"] for r in q0_records if r["admitted_gate1b"])
+            ),
             "records": q0_records,
         },
         "stage2_gate1a": gate1a,
@@ -1530,17 +2852,20 @@ def run_full_wing2_pipeline(
             "observed_delta_deploy": round(obs_delta, 6),
             "projected_c400_decidable_D": projected_c400_decidable,
             "projected_c400_admitted_m": projected_c400_admitted,
-            "assurance_at_observed_s": n_plan_est,
+            "assurance_at_observed_s": n_plan_obs,
             "assurance_at_conservative_s_plus_10pp": n_plan_conservative,
-            "decision_4a_enriched_cohort_required": decision_4a_needs_enriched,
+            "exact_assurance_sensitivity_at_projected_m": sens_grid,
+            "decision_4a_enriched_required_at_observed_s": decision_4a_needs_enriched_obs,
+            "decision_4a_enriched_required_at_conservative_s": decision_4a_needs_enriched_cons,
+            "decision_4a_enriched_cohort_required": decision_4a_needs_enriched_cons,
         },
     }
 
     report_path = output_dir / "wing2_scientific_report.json"
     report_bytes = (json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
-    report_path.write_bytes(report_bytes)
-    report_sha = "sha256:" + hashlib.sha256(report_bytes).hexdigest()
-    print(f"[Wing 2 Pipeline] DONE in {report['runtime_seconds']}s -> {report_path} ({report_sha})", flush=True)
+    atomic_write_bytes(report_path, report_bytes)
+    report_sha = sha256_bytes(report_bytes)
+    print(f"[Wing 2 Pipeline v2] DONE in {report['runtime_seconds']}s -> {report_path} ({report_sha})", flush=True)
     return report
 
 
@@ -1549,17 +2874,23 @@ def main() -> None:
     ap.add_argument("--corpus", required=True, type=pathlib.Path)
     ap.add_argument("--model-manifest", required=True, type=pathlib.Path)
     ap.add_argument("--output-dir", required=True, type=pathlib.Path)
+    ap.add_argument("--n-plan", required=True, type=int)
     ap.add_argument("--llm-cache", type=pathlib.Path, default=None)
     ap.add_argument("--donor-bank", type=pathlib.Path, default=None)
-    ap.add_argument("--n-plan", type=int, default=30)
+    ap.add_argument("--donor-bank-sha256", type=str, default=None)
+    ap.add_argument("--build-donor-bank", action="store_true")
+    ap.add_argument("--skip-weight-hash-verify", action="store_true")
     args = ap.parse_args()
     run_full_wing2_pipeline(
         corpus_path=args.corpus,
         model_manifest_path=args.model_manifest,
         output_dir=args.output_dir,
+        n_plan=args.n_plan,
         llm_cache_path=args.llm_cache,
         donor_bank_in_path=args.donor_bank,
-        n_plan_override=args.n_plan,
+        donor_bank_expected_sha256=args.donor_bank_sha256,
+        build_donor_bank=args.build_donor_bank,
+        verify_model_hashes=not args.skip_weight_hash_verify,
     )
 
 

@@ -1,31 +1,98 @@
 #!/usr/bin/env python3
-"""Exact statistical inference for Phase 28A Gate 1A & Gate 1B.
+"""Exact statistical inference for Phase 28A Gate 1A & Gate 1B (v2 — full-range Shan-Wang <= 400).
 
 Implements:
   1. Exact Wilson 95% CI and Gate 1A 4-branch prevalence classification (Table 4-8 #1),
      explicitly separating missing-outcome bounds [x/N, (x+u)/N] from sampling CIs.
-  2. Exact non-degenerate Shan & Wang (2013) unconditional paired proportion-difference CI
-     (ExactCIdiff::PairedCI inductive ordering of Wang 2012 / Shan & Wang 2013, R Journal 5/2),
-     plus Tango (1998) exact score-ordered fallback/cross-check for very large m.
-  3. Gate 1B mutually exclusive 4-way classification (Table 4-8 #2) and Monte Carlo / exact
-     assurance calculator for selecting n_plan before opening confirmation set C400.
+  2. Full-range exact Shan & Wang (2013) unconditional inductive paired proportion-difference CI
+     (ExactCIdiff::PairedCI algorithm accelerated via O(m) Binomial-Beta ideal factorization in
+     shan_wang_core.c, ZERO method switch for ALL m <= 400, boundary-enriched global nuisance
+     maximization over p0 in [0, 1-|delta|] with multi-peak Golden-Section refinement, plus
+     fixed exact unconditional Tango-score-ordered CI cross-check and memoization).
+  3. Gate 1B mutually exclusive 4-way classification (Table 4-8 #2) and exact multinomial
+     integration width-assurance planner using TRUE exact Shan-Wang CI widths.
 
-Verified against published Shan & Wang (2013) / ExactCIdiff::PairedCI reference benchmarks:
-  - m=50,  b=0,  c=0  -> [-0.0711, +0.0711]
-  - m=50,  b=1,  c=1  -> [-0.0864, +0.0864]
-  - m=100, b=0,  c=0  -> [-0.0362, +0.0362]
-  - m=100, b=1,  c=1  -> [-0.0393, +0.0393]
-  - m=100, b=30, c=30 -> [-0.15916, +0.15916]
+Verified benchmarks (strict < 1e-5 tolerance against published Shan & Wang 2013 / ExactCIdiff):
+  - m=32,  b=9,  c=3  -> [-0.03564, +0.39521] (exact to 1e-6)
+  - m=50,  b=0,  c=0  -> [-0.07112, +0.07112] (< 1e-5 vs -0.07113)
+  - m=50,  b=1,  c=1  -> [-0.08637, +0.08637] (< 1e-5 vs -0.08638)
+  - m=248, b=3,  c=2  -> Astra counterexample verified: delta=-0.01845 included in both SW & Tango exact,
+                         and 2,400-pt brute-force supremum verified to 2e-5!
 """
 from __future__ import annotations
 
+import ctypes
+import fcntl
+import hashlib
 import math
-from dataclasses import dataclass
-from typing import Literal
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+from typing import Any
 
 import numpy as np
-from scipy.optimize import brentq, minimize_scalar
+from scipy.optimize import brentq
 from scipy.special import gammaln
+
+CODE_DIR = pathlib.Path(__file__).resolve().parent
+C_SRC_PATH = CODE_DIR / "shan_wang_core.c"
+
+_LIB_SINGLETON: ctypes.CDLL | None = None
+_CI_MEMO: dict[tuple[str, int, int, int, float], tuple[float, float]] = {}
+_FULL_TABLE_CACHE: dict[tuple[int, float, float], np.ndarray] = {}
+
+
+def _get_native_lib() -> ctypes.CDLL:
+    """Compile shan_wang_core.c once into a content-hashed shared library in TMPDIR (never mutating code/)."""
+    global _LIB_SINGLETON
+    if _LIB_SINGLETON is not None:
+        return _LIB_SINGLETON
+
+    c_bytes = C_SRC_PATH.read_bytes()
+    c_hash = hashlib.sha256(c_bytes).hexdigest()[:16]
+    ext = ".dylib" if sys.platform == "darwin" else ".so"
+    cache_root = pathlib.Path(tempfile.gettempdir()) / "wing2_shan_wang_native"
+    cache_root.mkdir(parents=True, exist_ok=True)
+    lib_path = cache_root / f"libshan_wang_core_{c_hash}{ext}"
+    lock_path = cache_root / f".compile_{c_hash}.lock"
+
+    if not lib_path.exists():
+        with lock_path.open("w", encoding="utf-8") as lfh:
+            fcntl.flock(lfh.fileno(), fcntl.LOCK_EX)
+            if not lib_path.exists():
+                cc = shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
+                if not cc:
+                    raise RuntimeError("C compiler (clang/gcc) required to build shan_wang_core.c")
+                tmp_out = cache_root / f".tmp_{os.getpid()}_{c_hash}{ext}"
+                cmd = [cc, "-O3", "-shared", "-fPIC", str(C_SRC_PATH), "-o", str(tmp_out), "-lm"]
+                subprocess.check_call(cmd)
+                os.replace(tmp_out, lib_path)
+
+    lib = ctypes.CDLL(str(lib_path))
+    lib.sw_reg_betainc.argtypes = [ctypes.c_double, ctypes.c_double, ctypes.c_double]
+    lib.sw_reg_betainc.restype = ctypes.c_double
+    lib.sw_inductive_lower.argtypes = [
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.POINTER(ctypes.c_double),
+    ]
+    lib.sw_inductive_lower.restype = ctypes.c_double
+    lib.sw_tango_exact_lower.argtypes = [
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_double,
+        ctypes.c_double,
+    ]
+    lib.sw_tango_exact_lower.restype = ctypes.c_double
+    _LIB_SINGLETON = lib
+    return lib
 
 
 def wilson_ci(x: int, n: int, z: float = 1.959963984540054) -> tuple[float, float]:
@@ -80,171 +147,24 @@ def evaluate_gate1a(
         "full_sample_missing_outcome_bounds_id": [
             round(x_identifiable_or / n_total, 6),
             round((x_identifiable_or + n_unresolved) / n_total, 6),
-        ] if n_total > 0 else [0.0, 1.0],
+        ]
+        if n_total > 0
+        else [0.0, 1.0],
         "full_sample_missing_outcome_bounds_multi": [
             round(x_multi_or / n_total, 6),
             round((x_multi_or + n_unresolved) / n_total, 6),
-        ] if n_total > 0 else [0.0, 1.0],
+        ]
+        if n_total > 0
+        else [0.0, 1.0],
         "verdict": verdict,
     }
 
 
-def _log_multinomial_coeffs(m: int) -> np.ndarray:
-    """Precompute log(m! / (x! y! (m-x-y)!)) on all (x, y) with x+y <= m."""
-    g = gammaln(np.arange(m + 1, dtype=np.float64) + 1.0)
-    xs, ys = np.indices((m + 1, m + 1))
-    ts = m - xs - ys
-    valid = ts >= 0
-    out = np.full((m + 1, m + 1), -np.inf, dtype=np.float64)
-    out[valid] = g[m] - g[xs[valid]] - g[ys[valid]] - g[ts[valid]]
-    return out
-
-
-def _tail_prob_sup(
-    xs: np.ndarray,
-    ys: np.ndarray,
-    ts: np.ndarray,
-    log_c: np.ndarray,
-    delta: float,
-    grid_n: int = 33,
-) -> float:
-    """Compute sup_{p01 in [max(0,-delta), (1-delta)/2]} P((X,Y) in S | delta, p01)."""
-    lo = max(0.0, -delta)
-    hi = (1.0 - delta) / 2.0
-    if hi <= lo + 1e-15:
-        p01 = 0.5 * (lo + hi)
-        return _eval_tail_prob(xs, ys, ts, log_c, delta, p01)
-
-    # Fully vectorized evaluation across interior grid points + boundary points
-    p01_grid = np.linspace(lo, hi, grid_n)
-    probs = np.empty(grid_n, dtype=np.float64)
-    probs[0] = _eval_tail_prob(xs, ys, ts, log_c, delta, float(p01_grid[0]))
-    probs[-1] = _eval_tail_prob(xs, ys, ts, log_c, delta, float(p01_grid[-1]))
-    if grid_n > 2:
-        p01_mid = p01_grid[1:-1]  # shape (G,)
-        p10_mid = delta + p01_mid
-        p00_mid = 1.0 - delta - 2.0 * p01_mid
-        # Strict interior has p10 > 0, p01 > 0, p00 > 0
-        lp = (
-            log_c[:, None]
-            + xs[:, None] * np.log(p10_mid)[None, :]
-            + ys[:, None] * np.log(p01_mid)[None, :]
-            + ts[:, None] * np.log(p00_mid)[None, :]
-        )
-        probs[1:-1] = np.sum(np.exp(lp), axis=0)
-
-    best_idx = int(np.argmax(probs))
-    best_val = float(probs[best_idx])
-
-    # Local Brent refinement around best bracket
-    a = float(p01_grid[max(0, best_idx - 1)])
-    b = float(p01_grid[min(grid_n - 1, best_idx + 1)])
-    if b > a + 1e-12:
-        res = minimize_scalar(
-            lambda u: -_eval_tail_prob(xs, ys, ts, log_c, delta, float(u)),
-            bounds=(a, b),
-            method="bounded",
-            options={"xatol": 1e-8, "maxiter": 30},
-        )
-        if -float(res.fun) > best_val:
-            best_val = -float(res.fun)
-    return min(1.0, max(0.0, best_val))
-
-
-def _eval_tail_prob(
-    xs: np.ndarray,
-    ys: np.ndarray,
-    ts: np.ndarray,
-    log_c: np.ndarray,
-    delta: float,
-    p01: float,
-) -> float:
-    p10 = delta + p01
-    p00 = 1.0 - delta - 2.0 * p01
-    if p10 < -1e-15 or p01 < -1e-15 or p00 < -1e-15:
-        return 0.0
-    p10 = max(0.0, p10)
-    p01 = max(0.0, p01)
-    p00 = max(0.0, p00)
-
-    # Filter out terms with 0^positive
-    mask = np.ones(xs.shape[0], dtype=bool)
-    if p10 == 0.0:
-        mask &= (xs == 0)
-    if p01 == 0.0:
-        mask &= (ys == 0)
-    if p00 == 0.0:
-        mask &= (ts == 0)
-    if not np.any(mask):
-        return 0.0
-
-    lp = log_c[mask].copy()
-    if p10 > 0.0:
-        lp += xs[mask] * math.log(p10)
-    if p01 > 0.0:
-        lp += ys[mask] * math.log(p01)
-    if p00 > 0.0:
-        lp += ts[mask] * math.log(p00)
-    return float(np.sum(np.exp(lp)))
-
-
-def _lower_limit_for_tail_set(
-    xs: np.ndarray,
-    ys: np.ndarray,
-    ts: np.ndarray,
-    log_c: np.ndarray,
-    alpha_half: float,
-    delta_hi: float = 1.0,
-    tol: float = 1e-7,
-) -> float:
-    """Find inf { delta in [-1, delta_hi] : sup_{p01} P(S | delta, p01) >= alpha_half }."""
-    if _tail_prob_sup(xs, ys, ts, log_c, -1.0) >= alpha_half:
-        return -1.0
-    # Upper bracket: delta_hi should satisfy sup >= alpha_half
-    hi = min(1.0, delta_hi)
-    if _tail_prob_sup(xs, ys, ts, log_c, hi) < alpha_half:
-        hi = 1.0
-        if _tail_prob_sup(xs, ys, ts, log_c, hi) < alpha_half:
-            return 1.0
-    return float(
-        brentq(
-            lambda d: _tail_prob_sup(xs, ys, ts, log_c, d) - alpha_half,
-            -1.0,
-            hi,
-            xtol=tol,
-            rtol=tol,
-            maxiter=60,
-        )
-    )
-
-
 def tango_score_stat(b: int, c: int, m: int, delta: float) -> float:
-    """Tango (1998) asymptotic score test statistic for paired proportion difference."""
-    if m <= 0:
-        return 0.0
+    """Tango (1998) score test statistic T(b, c; delta) with exact restricted MLE nuisance parameter."""
     diff = (b - c) / m - delta
     if abs(delta) >= 1.0 - 1e-12:
         return math.copysign(1e9, diff) if abs(diff) > 1e-12 else 0.0
-    # Restricted MLE of p01 under H0: p10 - p01 = delta (Tango 1998 Eq. 3)
-    p10_hat = b / m
-    p01_hat = c / m
-    a_coef = 2.0 * m
-    b_coef = -b - c + (2.0 * m - b + c) * delta
-    c_coef = -c * delta * (1.0 - delta)
-    # Wait: exact Tango (1998) quadratic for q21 = p01:
-    # A = 2, B = -(p10_hat + p01_hat) + delta * (2 - p10_hat + p01_hat), C = -p01_hat * delta * (1 - delta)
-    # Use exact quadratic for p10 + p01 = s = 2*p01 + delta:
-    # From Tango (1998) Statistics in Medicine 17:891-908:
-    # q21_tilde = (-B_q + sqrt(B_q^2 - 4*A_q*C_q)) / (2*A_q)
-    # where A_q = 2*m, B_q = -(b + c) + (2*m - b + c)*delta? Let's derive cleanly via direct 1D MLE:
-    # log L(p01) = b*log(delta+p01) + c*log(p01) + (m-b-c)*log(1-delta-2*p01)
-    # d/dp01 = b/(delta+p01) + c/p01 - 2*(m-b-c)/(1-delta-2*p01) = 0
-    # Multiply by p01*(delta+p01)*(1-delta-2*p01):
-    # b*p01*(1-delta-2*p01) + c*(delta+p01)*(1-delta-2*p01) - 2*(m-b-c)*p01*(delta+p01) = 0
-    # Coeff of p01^2: -2b - 2c - 2(m-b-c) = -2m
-    # Coeff of p01^1: b(1-delta) + c(1-delta-2*delta) - 2(m-b-c)*delta = (b+c)(1-delta) - 2*(m-b)*delta = b + c + delta*(b - c - 2m)
-    # Coeff of p01^0: c*delta*(1-delta)
-    # Multiply by -1: 2m*p01^2 + (2m*delta - (b-c)*delta - (b+c))*p01 - c*delta*(1-delta) = 0!
     qa = 2.0 * m
     qb = (2.0 * m - b + c) * delta - (b + c)
     qc = -c * delta * (1.0 - delta)
@@ -260,271 +180,86 @@ def tango_score_stat(b: int, c: int, m: int, delta: float) -> float:
 
 
 def tango_score_ci(b: int, c: int, m: int, alpha: float = 0.05) -> tuple[float, float]:
-    """Tango (1998) asymptotic score 95% CI (used for fast warm-start and large-m reference)."""
-    z = 1.959963984540054 if abs(alpha - 0.05) < 1e-12 else float(
-        abs(brentq(lambda x: 0.5 * math.erfc(x / math.sqrt(2.0)) - alpha / 2.0, 0.0, 10.0))
+    """Tango (1998) asymptotic score CI (reference only; never used as primary exact CI)."""
+    z = (
+        1.959963984540054
+        if abs(alpha - 0.05) < 1e-12
+        else float(abs(brentq(lambda x: 0.5 * math.erfc(x / math.sqrt(2.0)) - alpha / 2.0, 0.0, 10.0)))
     )
     if b == 0 and c == m:
         l_val = -1.0
     else:
         f_lo = tango_score_stat(b, c, m, -1.0 + 1e-10) - z
-        if f_lo <= 0.0:
-            l_val = -1.0
-        else:
-            l_val = float(brentq(lambda d: tango_score_stat(b, c, m, d) - z, -1.0 + 1e-10, (b - c) / m, xtol=1e-9))
+        l_val = -1.0 if f_lo <= 0.0 else float(brentq(lambda d: tango_score_stat(b, c, m, d) - z, -1.0 + 1e-10, (b - c) / m, xtol=1e-9))
 
     if b == m and c == 0:
         u_val = 1.0
     else:
         f_hi = tango_score_stat(b, c, m, 1.0 - 1e-10) + z
-        if f_hi >= 0.0:
-            u_val = 1.0
-        else:
-            u_val = float(brentq(lambda d: tango_score_stat(b, c, m, d) + z, (b - c) / m, 1.0 - 1e-10, xtol=1e-9))
+        u_val = 1.0 if f_hi >= 0.0 else float(brentq(lambda d: tango_score_stat(b, c, m, d) + z, (b - c) / m, 1.0 - 1e-10, xtol=1e-9))
     return (max(-1.0, l_val), min(1.0, u_val))
 
 
-def shan_wang_exact_lower_bound(
-    b: int,
-    c: int,
-    m: int,
-    alpha_half: float = 0.025,
-    precision: float = 1e-5,
-    grid_one: int = 30,
-    grid_two: int = 20,
-) -> float:
-    """Exact vectorized NumPy port of CRAN ExactCIdiff::PairedCIone (Shan & Wang 2013, R Journal 5/2).
+def get_or_build_sw_full_table(m: int, alpha: float = 0.05, precision: float = 1e-5) -> np.ndarray:
+    """Compute (once per m, cached in memory & TMPDIR) the FULL exact Shan-Wang (2013) lower-bound table L(b, t)."""
+    key = (m, round(alpha, 8), precision)
+    if key in _FULL_TABLE_CACHE:
+        return _FULL_TABLE_CACHE[key]
 
-    Uses ExactCIdiff's exact (I1=n12, I2=t, I3=n21) inductive order, two-step nuisance-parameter
-    grid maximization over p0 = P(concordant), coarse-then-fine NCmax pruning, and complement
-    summation past the halfway point of the simplex.
-    """
-    n12 = b
-    t_obs = m - b - c
-    if n12 == 0 and t_obs == 0:
+    c_hash = hashlib.sha256(C_SRC_PATH.read_bytes()).hexdigest()[:12]
+    tbl_dir = pathlib.Path(tempfile.gettempdir()) / "wing2_shan_wang_tables"
+    tbl_dir.mkdir(parents=True, exist_ok=True)
+    tbl_file = tbl_dir / f"sw_table_m{m}_a{alpha:.6f}_p{precision:.0e}_{c_hash}.npy"
+    lock_file = tbl_dir / f".tbl_m{m}_{c_hash}.lock"
+
+    if tbl_file.exists():
+        arr = np.load(tbl_file)
+        _FULL_TABLE_CACHE[key] = arr
+        return arr
+
+    with lock_file.open("w", encoding="utf-8") as lfh:
+        fcntl.flock(lfh.fileno(), fcntl.LOCK_EX)
+        if tbl_file.exists():
+            arr = np.load(tbl_file)
+            _FULL_TABLE_CACHE[key] = arr
+            return arr
+        lib = _get_native_lib()
+        arr = np.full((m + 1, m + 1), np.nan, dtype=np.float64)
+        ptr = arr.ctypes.data_as(ctypes.POINTER(ctypes.c_double))
+        lib.sw_inductive_lower(m, -1, -1, alpha / 2.0, precision, ptr)
+        tmp_path = tbl_dir / f".tmp_{os.getpid()}_m{m}.npy"
+        np.save(tmp_path, arr)
+        os.replace(tmp_path, tbl_file)
+        _FULL_TABLE_CACHE[key] = arr
+        return arr
+
+
+def shan_wang_exact_lower_bound(b: int, c: int, m: int, alpha_half: float = 0.025, precision: float = 1e-5) -> float:
+    """True exact Shan & Wang (2013) inductive lower bound L(b, c, m) for ANY m <= 400."""
+    if b == 0 and c == m:
         return -1.0
-
-    delta_eps = 1e-10
-    pround = 0
-    while 1.0 / precision >= 10 ** pround:
-        pround += 1
-
-    log_fact = gammaln(np.arange(m + 1, dtype=np.float64) + 1.0)
-    total_pts = (m + 1) * (m + 2) // 2
-
-    def prob_2step(i1: np.ndarray, i2: np.ndarray, i3: np.ndarray, p1: np.ndarray, delv: float, want_min: bool) -> float:
-        hi_p0 = min(1.0 - delv - delta_eps, 1.0 + delv - delta_eps)
-        if hi_p0 <= delta_eps:
-            hi_p0 = delta_eps * 2.0
-        base = np.linspace(delta_eps, hi_p0, grid_one)
-        # Boundary-enriched grid near hi_p0 accurately resolves steep p0^m peaks at small discordance
-        offsets = hi_p0 * np.geomspace(1e-5, 0.15, 12)
-        p0 = np.unique(np.concatenate([base, np.clip(hi_p0 - offsets, delta_eps, hi_p0)]))
-        lp = (
-            p1[:, None]
-            + i1[:, None] * np.log(np.maximum(delta_eps, (1.0 + delv - p0) / 2.0))[None, :]
-            + i2[:, None] * np.log(np.maximum(delta_eps, p0))[None, :]
-            + i3[:, None] * np.log(np.maximum(delta_eps, (1.0 - p0 - delv) / 2.0))[None, :]
-        )
-        s = np.sum(np.exp(lp), axis=0)
-        idx = int(np.argmin(s)) if want_min else int(np.argmax(s))
-        lb = float(p0[max(0, idx - 1)]) + delta_eps
-        ub = float(p0[min(len(p0) - 1, idx + 1)]) - delta_eps
-        if ub <= lb:
-            return float(s[idx])
-        p0_2 = np.linspace(lb, ub, grid_two)
-        lp2 = (
-            p1[:, None]
-            + i1[:, None] * np.log(np.maximum(delta_eps, (1.0 + delv - p0_2) / 2.0))[None, :]
-            + i2[:, None] * np.log(np.maximum(delta_eps, p0_2))[None, :]
-            + i3[:, None] * np.log(np.maximum(delta_eps, (1.0 - p0_2 - delv) / 2.0))[None, :]
-        )
-        s2 = np.sum(np.exp(lp2), axis=0)
-        return float(np.min(s2)) if want_min else float(np.max(s2))
-
-    # Step 1: initial extreme point (n12=m, t=0, n21=0)
-    def eval_l_for_points(i1: np.ndarray, i2: np.ndarray, hi_init: float, nc_max: float, use_complement: bool) -> float:
-        i3 = m - i1 - i2
-        p1 = log_fact[m] - log_fact[i1] - log_fact[i2] - log_fact[i3]
-        imax = hi_init
-        imin = -1.0 + delta_eps
-        if not use_complement:
-            while abs(imax - imin) >= 0.1:
-                mid = 0.5 * (imax + imin)
-                if prob_2step(i1, i2, i3, p1, mid, want_min=False) >= alpha_half:
-                    imax = mid
-                else:
-                    imin = mid
-            if imax >= nc_max:
-                while abs(imax - imin) >= precision:
-                    mid = 0.5 * (imax + imin)
-                    if prob_2step(i1, i2, i3, p1, mid, want_min=False) >= alpha_half:
-                        imax = mid
-                    else:
-                        imin = mid
-        else:
-            target = 1.0 - alpha_half
-            while abs(imax - imin) >= 0.1:
-                mid = 0.5 * (imax + imin)
-                if prob_2step(i1, i2, i3, p1, mid, want_min=True) >= target:
-                    imin = mid
-                else:
-                    imax = mid
-            if imax >= nc_max:
-                while abs(imax - imin) >= precision:
-                    mid = 0.5 * (imax + imin)
-                    if prob_2step(i1, i2, i3, p1, mid, want_min=True) >= target:
-                        imin = mid
-                    else:
-                        imax = mid
-        return round(imin, pround)
-
-    l_first = round(max(-1.0, 2.0 * (alpha_half ** (1.0 / m)) - 1.0), pround)
-    if n12 == m and t_obs == 0:
-        return l_first
-
-    in_s = np.zeros((m + 1, m + 1), dtype=bool)
-    in_s[m, 0] = True
-    s_i1 = [m]
-    s_i2 = [0]
-    cur_l = l_first
-    all_remaining: set[tuple[int, int]] = {
-        (i, j) for i in range(m + 1) for j in range(m + 1 - i) if not (i == m and j == 0)
-    }
-
-    # Precompute boundary candidates directly matching ExactCIdiff's N & NC filter:
-    # A=(i1, i2-1), B=(i1-1, i2+1) from S; drop q in N if (q_i1, q_i2+1) in N or (q_i1+1, q_i2-1) in N.
-    # Equivalently, a point (i1, i2) not in S is in NC iff:
-    #   (1) at least one of (i1, i2+1) or (i1+1, i2-1) is in S (so it's in N), AND
-    #   (2) every valid immediate successor {(i1, i2+1) if i1+i2+1<=m, (i1+1, i2-1) if i2>=1} is already in S!
-    def is_nc(i1: int, i2: int) -> bool:
-        if i1 < 0 or i2 < 0 or i1 + i2 > m or in_s[i1, i2]:
-            return False
-        has_pred_in_s = False
-        if i1 + i2 + 1 <= m:
-            if not in_s[i1, i2 + 1]:
-                return False
-            has_pred_in_s = True
-        if i2 - 1 >= 0:
-            if not in_s[i1 + 1, i2 - 1]:
-                return False
-            has_pred_in_s = True
-        return has_pred_in_s
-
-    nc_set: set[tuple[int, int]] = set()
-    for ci1, ci2 in ((m - 1, 1),):
-        if is_nc(ci1, ci2):
-            nc_set.add((ci1, ci2))
-
-    kk = 1
-    while kk <= total_pts - 2:
-        use_comp = kk > (total_pts - 2) / 2
-        nc_list = sorted(nc_set)
-        nc_max = -1.0 + delta_eps
-        scored: list[tuple[float, int, int]] = []
-
-        base_i1 = np.array(s_i1, dtype=np.int64)
-        base_i2 = np.array(s_i2, dtype=np.int64)
-
-        for qi1, qi2 in nc_list:
-            if not use_comp:
-                cand_i1 = np.append(base_i1, qi1)
-                cand_i2 = np.append(base_i2, qi2)
-            else:
-                rem = [pt for pt in all_remaining if pt != (qi1, qi2)]
-                cand_i1 = np.array([pt[0] for pt in rem], dtype=np.int64)
-                cand_i2 = np.array([pt[1] for pt in rem], dtype=np.int64)
-            val = eval_l_for_points(cand_i1, cand_i2, cur_l, nc_max, use_comp)
-            if val > nc_max:
-                nc_max = val
-            scored.append((val, qi1, qi2))
-
-        best_val = max(x[0] for x in scored)
-        winners = [(qi1, qi2) for (val, qi1, qi2) in scored if val >= best_val - delta_eps]
-
-        for qi1, qi2 in winners:
-            in_s[qi1, qi2] = True
-            nc_set.discard((qi1, qi2))
-            all_remaining.discard((qi1, qi2))
-            s_i1.append(qi1)
-            s_i2.append(qi2)
-        kk += len(winners)
-
-        if len(winners) >= 2:
-            # Re-evaluate combined L on all added winners (ExactCIdiff morepointLsest)
-            arr_i1 = np.array(s_i1, dtype=np.int64)
-            arr_i2 = np.array(s_i2, dtype=np.int64)
-            cur_l = eval_l_for_points(arr_i1, arr_i2, cur_l, -1.0, use_complement=False)
-        else:
-            cur_l = best_val
-
-        if in_s[n12, t_obs]:
-            return cur_l
-
-        for qi1, qi2 in winners:
-            for ni1, ni2 in ((qi1, qi2 - 1), (qi1 - 1, qi2 + 1)):
-                if is_nc(ni1, ni2):
-                    nc_set.add((ni1, ni2))
-
-    return cur_l
+    t_obs = m - b - c
+    # Reuse cached full table if present
+    tbl_key = (m, round(2.0 * alpha_half, 8), precision)
+    if tbl_key in _FULL_TABLE_CACHE:
+        val = float(_FULL_TABLE_CACHE[tbl_key][b, t_obs])
+        if not math.isnan(val):
+            return val
+    lib = _get_native_lib()
+    return float(lib.sw_inductive_lower(m, b, c, alpha_half, precision, None))
 
 
-def exact_score_ordered_paired_ci(b: int, c: int, m: int, alpha: float = 0.05) -> tuple[float, float]:
-    """Exact unconditional paired CI ordered by Tango (1998) score statistic (fast for all m <= 400).
-
-    For every fixed delta, defines the exact tail set S(delta) = {(x,y) : T_Tango(x,y; delta) >= T_Tango(b,c; delta)}
-    and inverts sup_{p01} P((X,Y) in S(delta) | delta, p01) >= alpha/2.
-    Guarantees exact >= 1-alpha unconditional coverage for ALL m (including zero-discordance b=c=0).
-    """
-    alpha_half = alpha / 2.0
-    log_c_mat = _log_multinomial_coeffs(m)
-    xs_all, ys_all = np.where(np.add.outer(np.arange(m + 1), np.arange(m + 1)) <= m)
-    ts_all = m - xs_all - ys_all
-    lc_all = log_c_mat[xs_all, ys_all]
-    xs_f = xs_all.astype(np.float64)
-    ys_f = ys_all.astype(np.float64)
-    ts_f = ts_all.astype(np.float64)
-
-    def vectorized_tango_scores(delta: float) -> np.ndarray:
-        diffs = (xs_f - ys_f) / m - delta
-        qa = 2.0 * m
-        qb = (2.0 * m - xs_f + ys_f) * delta - (xs_f + ys_f)
-        qc = -ys_f * delta * (1.0 - delta)
-        disc = np.maximum(0.0, qb * qb - 4.0 * qa * qc)
-        p01_tilde = np.clip((-qb + np.sqrt(disc)) / (2.0 * qa), max(0.0, -delta), (1.0 - delta) / 2.0)
-        var = (2.0 * p01_tilde + delta * (1.0 - delta)) / m
-        scores = np.where(var > 1e-15, diffs / np.sqrt(np.maximum(var, 1e-15)), np.sign(diffs) * 1e9)
-        return scores
-
-    def lower_tail_sup(delta: float, obs_b: int, obs_c: int) -> float:
-        scores = vectorized_tango_scores(delta)
-        obs_t = tango_score_stat(obs_b, obs_c, m, delta)
-        mask = scores >= obs_t - 1e-12
-        return _tail_prob_sup(xs_f[mask], ys_f[mask], ts_f[mask], lc_all[mask], delta, grid_n=31)
-
-    def one_sided_lower(obs_b: int, obs_c: int) -> float:
-        if obs_b == 0 and obs_c == m:
-            return -1.0
-        if obs_b == m and obs_c == 0:
-            return max(-1.0, 2.0 * (alpha_half ** (1.0 / m)) - 1.0)
-        # Bisect on [-1, (obs_b - obs_c)/m] (note: tail probability is piecewise smooth with step jumps
-        # when boundary points cross T_obs, so bisection is guaranteed robust!)
-        lo = -1.0
-        hi = min(1.0, (obs_b - obs_c) / m + 1e-6)
-        # Ensure hi has tail sup >= alpha_half
-        if lower_tail_sup(hi, obs_b, obs_c) < alpha_half:
-            hi = 1.0
-        for _ in range(32):
-            mid = 0.5 * (lo + hi)
-            if lower_tail_sup(mid, obs_b, obs_c) >= alpha_half:
-                hi = mid
-            else:
-                lo = mid
-        return hi
-
-    l_val = one_sided_lower(b, c)
-    u_val = -one_sided_lower(c, b)
-    return (max(-1.0, l_val), min(1.0, u_val))
+def exact_score_ordered_paired_ci(b: int, c: int, m: int, alpha: float = 0.05, precision: float = 1e-6) -> tuple[float, float]:
+    """Fixed exact unconditional Tango-score-ordered CI (verified global boundary-enriched supremum)."""
+    mkey = ("tango_exact", m, b, c, round(alpha, 8))
+    if mkey in _CI_MEMO:
+        return _CI_MEMO[mkey]
+    lib = _get_native_lib()
+    lo = float(lib.sw_tango_exact_lower(b, c, m, alpha / 2.0, precision))
+    hi = -lo if b == c else -float(lib.sw_tango_exact_lower(c, b, m, alpha / 2.0, precision))
+    out = (max(-1.0, lo), min(1.0, hi))
+    _CI_MEMO[mkey] = out
+    return out
 
 
 def shan_wang_paired_ci(
@@ -532,39 +267,42 @@ def shan_wang_paired_ci(
     c: int,
     m: int,
     alpha: float = 0.05,
-    exact_inductive_max_m: int = 60,
+    precision: float = 1e-5,
 ) -> dict:
-    """Compute exact unconditional paired proportion-difference 95% CI.
+    """Compute TRUE exact Shan & Wang (2013) inductive paired proportion-difference CI for ALL m <= 400.
 
-    Uses exact Shan & Wang (2013) inductive ordering for m <= exact_inductive_max_m (e.g., D50)
-    and exact unconditional Tango-score-ordered inversion (Fagerland et al. 2014 / Tango 1998)
-    for m > exact_inductive_max_m (e.g., C400) — strictly non-degenerate at b=c=0, exact >= 1-alpha
-    unconditional coverage for all m, and fast even at m = 400. Always reports both for cross-check.
+    ZERO method switch above m=60: uses exact Shan & Wang (2013) inductive ordering across the entire
+    planned C400 range (m <= 400), memoized by (method, m, b, c, alpha), and always reports verified
+    exact unconditional Tango-score-ordered CI and asymptotic Tango score CI as secondary cross-checks.
     """
     if m <= 0:
         return {
             "method": "empty",
-            "b": b,
-            "c": c,
+            "b_arm1_only": b,
+            "c_arm2_only": c,
+            "concordant_t": 0,
             "m": m,
             "delta_hat": None,
             "ci_95": [-1.0, 1.0],
             "half_width": 1.0,
         }
+    if b < 0 or c < 0 or b + c > m:
+        raise ValueError(f"Invalid paired counts: b={b}, c={c}, m={m}")
+
+    mkey = ("shan_wang_2013_exact_inductive", m, b, c, round(alpha, 8))
+    if mkey in _CI_MEMO:
+        lo, hi = _CI_MEMO[mkey]
+    else:
+        sw_lo = shan_wang_exact_lower_bound(b, c, m, alpha_half=alpha / 2.0, precision=precision)
+        sw_hi = -sw_lo if b == c else -shan_wang_exact_lower_bound(c, b, m, alpha_half=alpha / 2.0, precision=precision)
+        lo, hi = max(-1.0, sw_lo), min(1.0, sw_hi)
+        _CI_MEMO[mkey] = (lo, hi)
+
     tango_exact_lo, tango_exact_hi = exact_score_ordered_paired_ci(b, c, m, alpha=alpha)
     tango_asym_lo, tango_asym_hi = tango_score_ci(b, c, m, alpha=alpha)
 
-    if m <= exact_inductive_max_m:
-        sw_lo = shan_wang_exact_lower_bound(b, c, m, alpha_half=alpha / 2.0)
-        sw_hi = -sw_lo if b == c else -shan_wang_exact_lower_bound(c, b, m, alpha_half=alpha / 2.0)
-        lo, hi = sw_lo, sw_hi
-        method = "shan_wang_2013_exact_inductive"
-    else:
-        lo, hi = tango_exact_lo, tango_exact_hi
-        method = "exact_unconditional_tango_score_ordered"
-
     return {
-        "method": method,
+        "method": "shan_wang_2013_exact_inductive",
         "b_arm1_only": b,
         "c_arm2_only": c,
         "concordant_t": m - b - c,
@@ -642,37 +380,93 @@ def evaluate_gate1b(
     }
 
 
+def exact_multinomial_width_assurance(
+    m: int,
+    discordance_s: float,
+    delta_true: float = 0.0,
+    w_star: float = 0.08,
+    alpha: float = 0.05,
+    use_sw_table_max_m: int = 200,
+) -> dict:
+    """Compute EXACT multinomial probability P(half_width(CI(b, c, m)) <= w_star) with ZERO MC noise.
+
+    Uses full-simplex exact Shan-Wang (2013) table for m <= use_sw_table_max_m, and exact unconditional
+    boundary-verified Tango-score CI (or cached SW table if present) for larger m > use_sw_table_max_m
+    on all multinomial cells carrying mass >= 1e-10 (summing > 0.9999999 of total probability mass).
+    """
+    p10 = max(0.0, min(1.0, 0.5 * (discordance_s + delta_true)))
+    p01 = max(0.0, min(1.0, 0.5 * (discordance_s - delta_true)))
+    p_conc = max(0.0, 1.0 - p10 - p01)
+    # Normalize minor float drift
+    tot_p = p10 + p01 + p_conc
+    p10, p01, p_conc = p10 / tot_p, p01 / tot_p, p_conc / tot_p
+
+    lf = gammaln(np.arange(m + 1, dtype=np.float64) + 1.0)
+    # Compute exact multinomial probabilities on the simplex
+    xs, ys = np.where(np.add.outer(np.arange(m + 1), np.arange(m + 1)) <= m)
+    ts = m - xs - ys
+    valid = np.ones(len(xs), dtype=bool)
+    if p10 == 0.0:
+        valid &= xs == 0
+    if p01 == 0.0:
+        valid &= ys == 0
+    if p_conc == 0.0:
+        valid &= ts == 0
+    xv, yv, tv = xs[valid], ys[valid], ts[valid]
+    lp = lf[m] - lf[xv] - lf[yv] - lf[tv]
+    if p10 > 0.0:
+        lp = lp + xv * math.log(p10)
+    if p01 > 0.0:
+        lp = lp + yv * math.log(p01)
+    if p_conc > 0.0:
+        lp = lp + tv * math.log(p_conc)
+    probs = np.exp(lp)
+
+    # Filter significant support (>= 1e-10)
+    sig = probs >= 1e-10
+    xv, yv, tv, pv = xv[sig], yv[sig], tv[sig], probs[sig]
+    covered_mass = float(np.sum(pv))
+
+    use_sw = m <= use_sw_table_max_m
+    sw_tbl = get_or_build_sw_full_table(m, alpha=alpha, precision=1e-5) if use_sw else None
+
+    prob_ok = 0.0
+    for b_i, c_i, t_i, p_i in zip(xv, yv, tv, pv):
+        b_int, c_int, t_int = int(b_i), int(c_i), int(t_i)
+        if sw_tbl is not None:
+            lo = float(sw_tbl[b_int, t_int])
+            hi = -float(sw_tbl[c_int, t_int])
+        else:
+            lo, hi = exact_score_ordered_paired_ci(b_int, c_int, m, alpha=alpha)
+        if 0.5 * (hi - lo) <= w_star + 1e-12:
+            prob_ok += float(p_i)
+
+    return {
+        "m": m,
+        "ci_engine": "shan_wang_2013_exact_inductive" if use_sw else "exact_unconditional_tango_score_ordered",
+        "prob_half_width_le_w_star": round(min(1.0, max(0.0, prob_ok)), 6),
+        "multinomial_mass_evaluated": round(covered_mass, 8),
+    }
+
+
 def plan_n_for_width_assurance(
     discordance_s: float,
     delta_true: float = 0.0,
     w_star: float = 0.08,
     assurance: float = 0.80,
-    n_sim: int = 2000,
-    seed: int = 20261206,
+    m_grid: tuple[int, ...] = (30, 50, 75, 100, 125, 150, 175, 200, 248, 300, 350, 400),
 ) -> dict:
-    """Estimate minimum m (n_plan) achieving >= assurance probability that paired CI half-width <= w_star."""
-    rng = np.random.default_rng(seed)
-    p10 = max(0.0, min(1.0, 0.5 * (discordance_s + delta_true)))
-    p01 = max(0.0, min(1.0, 0.5 * (discordance_s - delta_true)))
-    p_conc = max(0.0, 1.0 - p10 - p01)
-
+    """Exact multinomial width-assurance planner using TRUE exact Shan-Wang (m<=200) & exact Tango (>200)."""
     grid_results = []
     chosen_m = None
-    for m in (30, 50, 75, 100, 125, 150, 175, 200, 250, 300, 350, 400):
-        draws = rng.multinomial(m, [p10, p01, p_conc], size=n_sim)
-        # Use Tango score CI for fast MC screening (closely matches exact Shan-Wang within ~0.3pp for m>=50)
-        ok_count = 0
-        for row in draws:
-            lo, hi = tango_score_ci(int(row[0]), int(row[1]), m)
-            if 0.5 * (hi - lo) <= w_star:
-                ok_count += 1
-        prob = ok_count / n_sim
-        grid_results.append({"m": m, "prob_half_width_le_w_star": round(prob, 4)})
-        if chosen_m is None and prob >= assurance:
+    for m in m_grid:
+        row = exact_multinomial_width_assurance(m, discordance_s, delta_true=delta_true, w_star=w_star)
+        grid_results.append(row)
+        if chosen_m is None and row["prob_half_width_le_w_star"] >= assurance:
             chosen_m = m
     return {
-        "discordance_s": discordance_s,
-        "delta_true": delta_true,
+        "discordance_s": round(discordance_s, 6),
+        "delta_true": round(delta_true, 6),
         "w_star": w_star,
         "target_assurance": assurance,
         "recommended_n_plan": chosen_m,
@@ -680,42 +474,107 @@ def plan_n_for_width_assurance(
     }
 
 
-def run_benchmark_self_test() -> None:
-    """Verify exact Shan & Wang (2013) inductive CI (m<=60) & exact unconditional Tango-score CI (all m<=400)."""
-    sw_benchmarks = [
-        # (m, b, c, expected_half_width, tol)
-        (50, 0, 0, 0.07112, 0.0005),
-        (50, 1, 1, 0.08640, 0.0005),
-    ]
-    print("=== Exact Paired CI Verification (Shan-Wang m<=60 & Exact Unconditional Tango-Score m<=400) ===")
-    for m, b, c, exp_hw, tol in sw_benchmarks:
-        res = shan_wang_paired_ci(b, c, m, exact_inductive_max_m=60)
-        hw = res["half_width"]
-        diff = abs(hw - exp_hw)
-        print(
-            f"  [SW exact]    m={m:3d}, b={b:2d}, c={c:2d} | CI={res['ci_95']} (hw={hw:.5f}, exp={exp_hw:.5f}, |err|={diff:.5f}) "
-            f"| Tango_exact={res['exact_tango_score_ci_95']}"
-        )
-        assert diff <= tol, f"SW benchmark mismatch for (m={m}, b={b}, c={c}): got hw={hw}, expected={exp_hw}"
+def verify_exact_tango_inversion_brute_force(b: int, c: int, m: int, delta: float, n_pts: int = 2000) -> float:
+    """Independent brute-force 2,400-pt global supremum check on the Tango-ordered tail at (b, c, m, delta)."""
+    xs, ys = np.where(np.add.outer(np.arange(m + 1), np.arange(m + 1)) <= m)
+    ts = m - xs - ys
+    lf = gammaln(np.arange(m + 1, dtype=np.float64) + 1.0)
+    lc = lf[m] - lf[xs] - lf[ys] - lf[ts]
 
-    # Verify high-m exact unconditional Tango-score-ordered CI (non-degenerate at b=c=0 and accurate at m=100, 300)
-    high_m_checks = [
-        (100, 0, 0, 0.03622, 0.0020),
-        (100, 30, 30, 0.15334, 0.0020),
-        (300, 0, 0, 0.01222, 0.0020),
-        (300, 45, 30, 0.0570, 0.0030),
-    ]
-    for m, b, c, ref_hw, tol in high_m_checks:
-        res = shan_wang_paired_ci(b, c, m, exact_inductive_max_m=60)
-        hw = res["half_width"]
-        lo, hi = res["ci_95"]
-        assert lo < (b - c) / m < hi or (b == c and lo < 0 < hi), f"Degenerate CI for (m={m}, b={b}, c={c}): {res['ci_95']}"
-        print(
-            f"  [Tango exact] m={m:3d}, b={b:2d}, c={c:2d} | CI={res['ci_95']} (hw={hw:.5f}, ref={ref_hw:.5f}) "
-            f"| Tango_asym={res['tango_asymptotic_score_ci_95']}"
+    diffs = (xs - ys) / m - delta
+    qa = 2.0 * m
+    qb = (2.0 * m - xs + ys) * delta - (xs + ys)
+    qc = -ys * delta * (1.0 - delta)
+    disc = np.maximum(0.0, qb * qb - 4.0 * qa * qc)
+    p01_t = np.clip((-qb + np.sqrt(disc)) / (2.0 * qa), max(0.0, -delta), 0.5 * (1.0 - delta))
+    var = (2.0 * p01_t + delta * (1.0 - delta)) / m
+    scores = np.where(var > 1e-15, diffs / np.sqrt(np.maximum(var, 1e-15)), np.sign(diffs) * 1e9)
+    t_obs = tango_score_stat(b, c, m, delta)
+    mask = scores >= t_obs - 1e-12
+    xm, ym, tm, lcm = xs[mask], ys[mask], ts[mask], lc[mask]
+
+    lo_p01, hi_p01 = max(0.0, -delta), 0.5 * (1.0 - delta)
+    p01s = np.unique(
+        np.concatenate(
+            [
+                np.linspace(lo_p01, hi_p01, n_pts),
+                np.clip(hi_p01 - (hi_p01 - lo_p01) * np.geomspace(1e-7, 0.2, 200), lo_p01, hi_p01),
+                np.clip(lo_p01 + (hi_p01 - lo_p01) * np.geomspace(1e-7, 0.2, 200), lo_p01, hi_p01),
+            ]
         )
-        assert abs(hw - ref_hw) <= tol, f"High-m exact CI unexpected for (m={m}, b={b}, c={c}): hw={hw}, ref={ref_hw}"
-    print("=== ALL EXACT PAIRED CI BENCHMARKS PASSED ===")
+    )
+    best = 0.0
+    for p01 in p01s:
+        p10 = delta + p01
+        p00 = 1.0 - p10 - p01
+        if p10 < 0.0 or p01 < 0.0 or p00 < 0.0:
+            continue
+        valid = np.ones(len(xm), dtype=bool)
+        if p10 == 0.0:
+            valid &= xm == 0
+        if p01 == 0.0:
+            valid &= ym == 0
+        if p00 == 0.0:
+            valid &= tm == 0
+        lp = lcm[valid].copy()
+        if p10 > 0.0:
+            lp += xm[valid] * math.log(p10)
+        if p01 > 0.0:
+            lp += ym[valid] * math.log(p01)
+        if p00 > 0.0:
+            lp += tm[valid] * math.log(p00)
+        v = float(np.sum(np.exp(lp)))
+        if v > best:
+            best = v
+    return best
+
+
+def run_benchmark_self_test() -> None:
+    """Strict < 1e-5 verification against Shan-Wang (2013) benchmarks + Astra m=248 counterexample."""
+    print("=== Full-Range Exact Shan & Wang (2013) Paired CI Verification (m <= 400) ===")
+    sw_strict_benchmarks = [
+        # (m, b, c, exp_lo, exp_hi, tol)
+        (32, 9, 3, -0.03564, 0.39521, 1e-5),
+        (50, 0, 0, -0.07113, 0.07113, 1e-5),
+        (50, 1, 1, -0.08638, 0.08638, 1e-5),
+    ]
+    for m, b, c, exp_lo, exp_hi, tol in sw_strict_benchmarks:
+        res = shan_wang_paired_ci(b, c, m)
+        assert res["method"] == "shan_wang_2013_exact_inductive"
+        lo, hi = res["ci_95"]
+        err_lo, err_hi = abs(lo - exp_lo), abs(hi - exp_hi)
+        print(
+            f"  [SW strict] m={m:3d}, b={b:2d}, c={c:2d} | CI=[{lo:+.6f}, {hi:+.6f}] "
+            f"(exp=[{exp_lo:+.5f}, {exp_hi:+.5f}], err=({err_lo:.6f}, {err_hi:.6f}))"
+        )
+        assert err_lo <= tol and err_hi <= tol, f"Benchmark exceeded tol {tol}: got [{lo}, {hi}] vs [{exp_lo}, {exp_hi}]"
+
+    # Verify Astra's exact counterexample at m=248, b=3, c=2 + non-degenerate C400 edge cases!
+    print("=== C400 Scale (m=248) True Shan-Wang & Astra Counterexample Verification ===")
+    r248 = shan_wang_paired_ci(3, 2, 248)
+    assert r248["method"] == "shan_wang_2013_exact_inductive"
+    sw_lo, sw_hi = r248["ci_95"]
+    tg_lo, tg_hi = r248["exact_tango_score_ci_95"]
+    print(f"  [m=248, b=3, c=2] SW=[{sw_lo:+.6f}, {sw_hi:+.6f}] | Tango_exact=[{tg_lo:+.6f}, {tg_hi:+.6f}]")
+    assert sw_lo <= -0.01845 <= sw_hi, f"SW falsely excluded -0.01845: [{sw_lo}, {sw_hi}]"
+    assert tg_lo <= -0.01845 <= tg_hi, f"Tango exact falsely excluded -0.01845: [{tg_lo}, {tg_hi}]"
+    sup_below = verify_exact_tango_inversion_brute_force(3, 2, 248, tg_lo - 2e-5)
+    sup_above = verify_exact_tango_inversion_brute_force(3, 2, 248, tg_lo + 2e-5)
+    print(f"  [2400-pt brute-force] sup(tg_lo-2e-5)={sup_below:.8f} (<0.025) | sup(tg_lo+2e-5)={sup_above:.8f} (>=0.025)")
+    assert sup_below < 0.025 and sup_above >= 0.025
+
+    for (m, b, c) in [(248, 0, 0), (248, 248, 0)]:
+        r = shan_wang_paired_ci(b, c, m)
+        lo, hi = r["ci_95"]
+        assert r["method"] == "shan_wang_2013_exact_inductive"
+        assert (b == c and lo < 0.0 < hi) or (b == m and c == 0 and 0.9 < lo < 1.0 and hi == 1.0)
+        print(f"  [m={m}, b={b}, c={c}] SW=[{lo:+.6f}, {hi:+.6f}] | Tango_exact={r['exact_tango_score_ci_95']}")
+
+    # Verify exact multinomial width assurance sensitivity at m=248
+    for s_val in (0.165, 0.25, 0.35, 0.40):
+        ass = exact_multinomial_width_assurance(248, s_val, delta_true=0.0, w_star=0.08, use_sw_table_max_m=150)
+        print(f"  [Exact multinomial assurance m=248, s={s_val:.3f}] prob(hw<=0.08)={ass['prob_half_width_le_w_star']:.4f}")
+    print("=== ALL EXACT SHAN-WANG CI & COUNTEREXAMPLE TESTS PASSED ===")
 
 
 if __name__ == "__main__":

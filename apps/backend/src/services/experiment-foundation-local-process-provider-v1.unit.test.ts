@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -7,6 +8,7 @@ import type { ExperimentFoundationExecutionAuthorizationV2 } from '@paper-engine
 import type { LocalProcessRealProviderProfileV1 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-local-process-provider-v1-contracts';
 import type { ExperimentFoundationExecutionBundleContentV4 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-real-provider-v2-contracts';
 import {
+  canonicalizeExperimentV2Json,
   serverHashExperimentFoundationExecutionBundleRevisionV2,
   serverHashExperimentFoundationLocalArtifactPinV1,
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-v2-canonical-hash';
@@ -630,4 +632,142 @@ test('wing2-pmc-gate1ab@v1 preparation template materializes valid v4 bundle, 3-
   const materialized = await materializer.materialize(intent, design, 'wing2-unit-materialize', plan.hash, async () => {});
   assert.equal(materialized.request.exact_cells.length, 3);
   assert.match(materialized.resolved_materials_hash, /^sha256:[a-f0-9]{64}$/u);
+});
+
+test('local_process transport recovers COMPLETED after parent loss via surviving exit.json and fails closed on invalid result', async () => {
+  const script = `import json, os, pathlib
+binding = json.loads(os.environ['EXPERIMENT_FOUNDATION_SOURCE_BINDING_JSON'])
+out_dir = pathlib.Path(os.environ['EXPERIMENT_FOUNDATION_OUTPUT_DIR'])
+out_dir.mkdir(parents=True, exist_ok=True)
+envelope = {
+  'result_envelope_schema': binding['result_envelope_schema'],
+  'run_id': binding['run_id'],
+  'run_manifest_hash': binding['run_manifest_hash'],
+  'run_cell_id': binding['run_cell_id'],
+  'cell_key': binding['cell_key'],
+  'training_task_spec_id': binding['training_task_spec_id'],
+  'training_task_spec_hash': binding['training_task_spec_hash'],
+  'execution_bundle_revision_id': binding['execution_bundle_revision_id'],
+  'execution_bundle_revision_hash': binding['execution_bundle_revision_hash'],
+  'parser_profile_version': binding['parser_profile_version'],
+  'parser_profile_hash': binding['parser_profile_hash'],
+  'outputs': {'delta_hat': 0.00001},
+}
+(out_dir / 'result.json').write_text(json.dumps(envelope, sort_keys=True, separators=(',', ':')).replace('1e-05', '0.00001'), encoding='utf-8')
+`;
+  const dirs = createTempLocalWorkspace(script);
+  try {
+    const fixture = createLocalFixture(dirs);
+    const payloadService = new ExperimentFoundationLocalProcessPayloadV1Service();
+    const cell = fixture.prerequisite.cells[0]!;
+    const materialized = payloadService.materialize({
+      run: fixture.prerequisite.run,
+      run_cell: cell.run_cell,
+      task_spec: cell.task_spec,
+      execution_bundle_revision: fixture.bundle,
+      provider_idempotency_key: 'attempt-parent-loss:submit:1',
+    }, fixture.profile);
+
+    const transport1 = new ExperimentFoundationLocalProcessTransportV1();
+    const submitted = await transport1.submit({
+      materialized,
+      task_spec: cell.task_spec,
+      provider_idempotency_key: 'attempt-parent-loss:submit:1',
+      create_permitted: true,
+      external_job_ref: null,
+    });
+    const attemptDir = path.join(dirs.runsRoot, 'attempts', materialized.deterministic_label_value);
+    const exitFile = path.join(attemptDir, 'exit.json');
+    const stateFile = path.join(attemptDir, 'state.json');
+
+    // Wait for detached supervisor to finish and write exit.json
+    const deadline = Date.now() + 8_000;
+    while (!existsSync(exitFile) && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    assert.equal(existsSync(exitFile), true, 'surviving supervisor must write exit.json');
+    await new Promise((r) => setTimeout(r, 120));
+
+    // Simulate parent exit before Node exit callback ran by resetting state.json to stale RUNNING
+    const rawState = JSON.parse(readFileSync(stateFile, 'utf8')) as Record<string, unknown>;
+    rawState.stage = 'RUNNING';
+    rawState.finished_at = null;
+    rawState.exit_code = null;
+    rawState.signal = null;
+    writeFileSync(stateFile, `${JSON.stringify(rawState, null, 2)}\n`, 'utf8');
+
+    // Brand-new transport instance (simulating backend restart) reconciles via exit.json + result.json validation
+    const transport2 = new ExperimentFoundationLocalProcessTransportV1();
+    const reconciled = await transport2.reconcile({
+      materialized,
+      task_spec: cell.task_spec,
+      provider_idempotency_key: 'attempt-parent-loss:submit:1',
+      create_permitted: false,
+      external_job_ref: submitted.external_job_ref,
+    });
+    assert.equal(reconciled.provider_stage, 'COMPLETED');
+    assert.equal(reconciled.normalized_state, 'succeeded');
+
+    const collected = await transport2.collect({
+      materialized,
+      task_spec: cell.task_spec,
+      provider_idempotency_key: 'attempt-parent-loss:submit:1',
+      create_permitted: false,
+      external_job_ref: submitted.external_job_ref,
+    });
+    assert.equal(collected.outcome.provider_stage, 'COMPLETED');
+
+    // Negative check: stale RUNNING with exit_code=0 receipt but missing result.json must fail closed to ERROR
+    unlinkSync(path.join(materialized.run_request.output_dir, 'result.json'));
+    writeFileSync(stateFile, `${JSON.stringify(rawState, null, 2)}\n`, 'utf8');
+    const transport3 = new ExperimentFoundationLocalProcessTransportV1();
+    const failedClosed = await transport3.reconcile({
+      materialized,
+      task_spec: cell.task_spec,
+      provider_idempotency_key: 'attempt-parent-loss:submit:1',
+      create_permitted: false,
+      external_job_ref: submitted.external_job_ref,
+    });
+    assert.equal(failedClosed.provider_stage, 'ERROR');
+    assert.equal(failedClosed.normalized_state, 'failed');
+  } finally {
+    rmSync(dirs.root, { recursive: true, force: true });
+  }
+});
+
+test('wing2 entrypoint Python canonical_json matches TypeScript canonicalizeExperimentV2Json on float vectors', () => {
+  const repoRoot = path.resolve(import.meta.dirname, '../../../../');
+  const codeDir = path.join(repoRoot, 'workloads/wing2-pmc-gate1ab/code');
+  const vector = {
+    z_small_fixed: 0.00001,
+    a_neg_small: -0.00001,
+    b_threshold_fixed: 0.000001,
+    c_threshold_exp: 1e-7,
+    d_mid_small: 0.0000123456,
+    e_zero: 0,
+    f_one: 1,
+    g_large_fixed: 1e20,
+    h_large_exp: 1e21,
+    i_nested: [0.1, -0.000005, 0.30000000000000004, true, false, null, '中文 Δ_deploy'],
+  };
+  const tsCanonical = canonicalizeExperimentV2Json(vector);
+  const pyOut = execFileSync(
+    'python3',
+    [
+      '-c',
+      [
+        'import json, pathlib, sys',
+        `src = (pathlib.Path(${JSON.stringify(codeDir)}) / 'entrypoint.py').read_text(encoding='utf-8')`,
+        'ns = {}',
+        'exec("from decimal import Decimal\\nimport json, math\\nfrom typing import Any\\n" + src[src.index("def format_ecmascript_number"):src.index("def sha256_bytes")], ns)',
+        'vec = json.loads(sys.argv[1])',
+        'print(ns["canonical_json"](vec), end="")',
+      ].join('\n'),
+      JSON.stringify(vector),
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.equal(pyOut, tsCanonical);
+  assert.equal(tsCanonical.includes('1e-05'), false);
+  assert.equal(tsCanonical.includes('0.00001'), true);
 });

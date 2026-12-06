@@ -1,26 +1,31 @@
 #!/usr/bin/env python3
 """My-Researcher Experiment Foundation v2 local_process entrypoint for wing2-pmc-gate1ab@v1.
 
-Executes the Phase 28A (Q1 Wing 2) scientific workload across 3 paired cells:
-  1. arm1-frontier-follow      (Natural Hop-1 + frozen Qwen2.5-7B-Instruct-4bit frontier + 3 table reads)
-  2. arm2-mismatched-donor     (Same Hop-1 + type/cardinality-matched D50 donor frontier + 3 table reads)
-  3. arm3-single-step-rewrite  (Zero Hop-1 peek + single-step rewrite + 4 table reads)
-
-Seals the full Gate 1A (Wilson 95% CI + missing-outcome bounds), Gate 1B (exact Shan-Wang /
-exact unconditional Tango-score paired 95% CI + Table 4-8 4-way verdict across 3 frozen ONNX
-encoders + BM25), and independent r=0..6 reread sweep inside a SHA-256 hashed scientific artifact
-and emits ExperimentFoundationProviderResultEnvelope@v1 (result.json).
+Hardened v2 (Phase 28A-1b):
+  - Keys shared sibling-cell report cache by the COMPLETE cryptographic digest of ALL code files
+    (entrypoint.py, run_wing2_pipeline.py, pmc_parser_and_hrel.py, shan_wang_ci.py, shan_wang_core.c),
+    corpus, model manifest (incl. all 3 pinned ONNX encoder digests), donor bank, seed cache, and
+    workload config; records producing_run_id and cache_replay boolean.
+  - Uses run-key-scoped writable LLM cache seeded STRICTLY inside fcntl.flock via atomic rename.
+  - Requires explicit n_plan in workload_config.json (never silently defaults to 30).
+  - Emits ECMAScript-exact canonical JSON (matching canonicalizeExperimentV2Json byte-for-byte on
+    floats such as 1e-5 -> 0.00001 and -0.0 -> 0).
+  - Machine-binds run-owned wing2_scientific_report.json as a digest-verified EF v2 scientific
+    artifact slot matching authority/protocol.json.
 """
 from __future__ import annotations
 
 import argparse
+from decimal import Decimal
 import fcntl
 import hashlib
 import json
 import math
 import os
 import sys
+import time
 from pathlib import Path
+from typing import Any
 
 CODE_DIR = Path(__file__).resolve().parent
 if str(CODE_DIR) not in sys.path:
@@ -41,26 +46,88 @@ CELL_TO_ARM_KEY = {
 }
 
 
-def _normalize_jcs(obj: object) -> object:
-    if isinstance(obj, bool) or obj is None or isinstance(obj, (int, str)):
-        return obj
+def format_ecmascript_number(value: float) -> str:
+    """Format finite IEEE-754 float strictly matching ECMAScript Number.prototype.toString() / RFC 8785 JCS.
+    Critically ensures 1e-6 <= |x| < 1e21 uses fixed-point notation (e.g. 1e-5 -> '0.00001', NOT '1e-05')
+    and -0.0 -> '0', matching Node/V8 JSON.stringify & canonicalizeExperimentV2Json byte-for-byte!
+    """
+    if not math.isfinite(value):
+        raise ValueError(f"Non-finite float cannot be serialized to canonical JSON: {value!r}")
+    if value == 0.0:
+        return "0"
+    neg = value < 0.0
+    av = abs(value)
+    # Python repr(av) uses Gay's shortest round-trip IEEE-754 decimal representation (identical digits to V8)
+    d = Decimal(repr(av)).normalize()
+    sign, digits, exp = d.as_tuple()
+    assert sign == 0 and isinstance(exp, int)
+    # Scientific exponent k where av = d0.d1... * 10^k
+    n_digits = len(digits)
+    k = exp + n_digits - 1
+    dig_str = "".join(str(x) for x in digits)
+
+    if -6 <= k < 21:
+        if k >= n_digits - 1:
+            # Integer with trailing zeros
+            out = dig_str + ("0" * (k - n_digits + 1))
+        elif k >= 0:
+            # Decimal point inside digits
+            out = dig_str[: k + 1] + "." + dig_str[k + 1 :]
+        else:
+            # 0.000...digits (k in [-6, -1])
+            out = "0." + ("0" * (-k - 1)) + dig_str
+    else:
+        # Exponential notation matching ECMAScript: e+21 / e-7 (no leading zero on exponent!)
+        mant = dig_str if n_digits == 1 else f"{dig_str[0]}.{dig_str[1:]}"
+        exp_sign = "+" if k >= 0 else "-"
+        out = f"{mant}e{exp_sign}{abs(k)}"
+
+    return f"-{out}" if neg else out
+
+
+def canonical_json(obj: Any) -> str:
+    """ECMAScript/RFC-8785 JCS compatible canonical JSON serializer matching canonicalizeExperimentV2Json."""
+    if obj is None:
+        return "null"
+    if isinstance(obj, bool):
+        return "true" if obj else "false"
+    if isinstance(obj, int):
+        return str(obj)
     if isinstance(obj, float):
-        if math.isfinite(obj) and obj.is_integer():
-            return int(obj)
-        return obj
-    if isinstance(obj, dict):
-        return {k: _normalize_jcs(v) for k, v in obj.items()}
+        return format_ecmascript_number(obj)
+    if isinstance(obj, str):
+        return json.dumps(obj, ensure_ascii=False)
     if isinstance(obj, (list, tuple)):
-        return [_normalize_jcs(v) for v in obj]
-    return obj
-
-
-def canonical_json(obj: object) -> str:
-    return json.dumps(_normalize_jcs(obj), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        return "[" + ",".join(canonical_json(item) for item in obj) + "]"
+    if isinstance(obj, dict):
+        items = sorted(obj.items(), key=lambda kv: kv[0])
+        return "{" + ",".join(f"{json.dumps(k, ensure_ascii=False)}:{canonical_json(v)}" for k, v in items) + "}"
+    raise TypeError(f"Unsupported type for canonical_json: {type(obj)!r}")
 
 
 def sha256_bytes(data: bytes) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def atomic_write_bytes(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.parent / f".{path.name}.{os.getpid()}.{time.time_ns()}.tmp"
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+def compute_full_code_dir_digest(code_dir: Path) -> dict[str, str]:
+    """Hash ALL source files in code_dir (ignoring __pycache__/.DS_Store) for complete cache binding."""
+    entries: dict[str, str] = {}
+    for p in sorted(code_dir.rglob("*")):
+        if not p.is_file():
+            continue
+        rel = str(p.relative_to(code_dir))
+        if "__pycache__" in p.parts or p.name.startswith(".") or p.suffix in (".pyc", ".pyo"):
+            continue
+        entries[rel] = sha256_bytes(p.read_bytes())
+    aggregate = sha256_bytes(canonical_json(entries).encode("utf-8"))
+    return {"aggregate": aggregate, "files": entries}
 
 
 def _load_or_run_shared_report(
@@ -68,35 +135,55 @@ def _load_or_run_shared_report(
     corpus_path: Path,
     model_manifest_path: Path,
     donor_bank_path: Path | None,
-    llm_cache_path: Path,
+    donor_bank_expected_sha256: str | None,
+    build_donor_bank: bool,
+    seed_llm_cache_path: Path | None,
     cache_dir: Path,
-    corpus_hash: str,
-    vocab_hash: str,
+    run_key: str,
+    full_input_digests: dict[str, Any],
+    run_id: str,
+    cell_key: str,
     n_plan: int,
-) -> dict:
-    code_hash = sha256_bytes((CODE_DIR / "run_wing2_pipeline.py").read_bytes())
-    run_key = hashlib.sha256(f"{corpus_hash}:{vocab_hash}:{code_hash}:{n_plan}".encode("utf-8")).hexdigest()[:24]
+) -> tuple[dict, bool]:
     cache_dir.mkdir(parents=True, exist_ok=True)
     lock_path = cache_dir / f".lock_{run_key}"
     cached_report_path = cache_dir / f"wing2_report_{run_key}.json"
+    llm_cache_path = cache_dir / f"llm_cache_{run_key}.json"
 
     with lock_path.open("w", encoding="utf-8") as lock_fh:
         fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+
+        # P2-E5: Seed run-scoped writable LLM cache STRICTLY under lock via atomic rename!
+        if seed_llm_cache_path is not None and seed_llm_cache_path.exists() and not llm_cache_path.exists():
+            atomic_write_bytes(llm_cache_path, seed_llm_cache_path.read_bytes())
+
         if cached_report_path.exists():
-            return json.loads(cached_report_path.read_text(encoding="utf-8"))
+            cached = json.loads(cached_report_path.read_text(encoding="utf-8"))
+            cached_prov = cached.get("entrypoint_cache_provenance") or {}
+            # P1-E1: Cryptographically verify full input bindings on cache hit!
+            if cached_prov.get("run_key") == run_key and cached_prov.get("full_input_digests") == full_input_digests:
+                return cached, True
+
         report = pipeline_mod.run_full_wing2_pipeline(
             corpus_path=corpus_path,
             model_manifest_path=model_manifest_path,
             output_dir=cache_dir / f"run_{run_key}",
+            n_plan=n_plan,
             llm_cache_path=llm_cache_path,
             donor_bank_in_path=donor_bank_path,
-            n_plan_override=n_plan,
+            donor_bank_expected_sha256=donor_bank_expected_sha256,
+            build_donor_bank=build_donor_bank,
+            verify_model_hashes=True,
         )
-        cached_report_path.write_text(
-            json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
-        return report
+        report["entrypoint_cache_provenance"] = {
+            "run_key": run_key,
+            "producing_run_id": run_id,
+            "producing_cell_key": cell_key,
+            "full_input_digests": full_input_digests,
+        }
+        report_bytes = (json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
+        atomic_write_bytes(cached_report_path, report_bytes)
+        return report, False
 
 
 def main() -> None:
@@ -114,31 +201,59 @@ def main() -> None:
     model_manifest_path = input_2 / "model_manifest.json"
     config_path = input_2 / "workload_config.json"
     donor_bank_candidate = input_2 / "frozen_d50_donor_bank.json"
+    seed_llm_cache = input_2 / "llm_deterministic_cache.json"
+
+    if not config_path.exists():
+        raise FileNotFoundError(f"Required workload_config.json missing in {input_2}")
+    cfg_bytes = config_path.read_bytes()
+    cfg = json.loads(cfg_bytes.decode("utf-8"))
+    if "n_plan" not in cfg or int(cfg["n_plan"]) <= 0:
+        raise ValueError("workload_config.json MUST specify an explicit positive integer 'n_plan'")
+    n_plan = int(cfg["n_plan"])
+    build_donor_bank = bool(cfg.get("build_donor_bank", False))
+    donor_bank_expected_sha256 = cfg.get("donor_bank_expected_sha256")
+    donor_bank_path = donor_bank_candidate if donor_bank_candidate.exists() else None
+    if not build_donor_bank and donor_bank_path is None:
+        raise FileNotFoundError(
+            "build_donor_bank is False (Cycle 2 / C400 mode), so frozen_d50_donor_bank.json is mandatory in input_2"
+        )
 
     corpus_bytes = corpus_path.read_bytes()
     manifest_bytes = model_manifest_path.read_bytes()
     corpus_hash = sha256_bytes(corpus_bytes)
-    vocab_hash = sha256_bytes(manifest_bytes)
-    cfg = json.loads(config_path.read_text(encoding="utf-8")) if config_path.exists() else {}
-    n_plan = int(cfg.get("n_plan", 30))
+    manifest_hash = sha256_bytes(manifest_bytes)
+    config_hash = sha256_bytes(cfg_bytes)
+    donor_bank_hash = sha256_bytes(donor_bank_path.read_bytes()) if donor_bank_path else None
+    seed_cache_hash = sha256_bytes(seed_llm_cache.read_bytes()) if seed_llm_cache.exists() else None
+    code_digest_info = compute_full_code_dir_digest(CODE_DIR)
 
-    # Deterministic shared cache across the 3 paired cells of the same cycle.
-    # NEVER write inside input_2 (pinned read-only mount); seed writable shared cache from input_2 if present.
+    full_input_digests = {
+        "code_dir_aggregate_sha256": code_digest_info["aggregate"],
+        "code_files_sha256": code_digest_info["files"],
+        "corpus_sha256": corpus_hash,
+        "model_manifest_sha256": manifest_hash,
+        "workload_config_sha256": config_hash,
+        "donor_bank_sha256": donor_bank_hash,
+        "seed_llm_cache_sha256": seed_cache_hash,
+        "n_plan": n_plan,
+        "build_donor_bank": build_donor_bank,
+    }
+    run_key = hashlib.sha256(canonical_json(full_input_digests).encode("utf-8")).hexdigest()[:32]
+
+    # Shared cache scoped by FULL input + code + manifest + seed + config digest!
     shared_cache_root = Path(os.environ.get("WING2_SHARED_CACHE_DIR", str(CODE_DIR.parent / ".run_cache")))
-    shared_cache_root.mkdir(parents=True, exist_ok=True)
-    seed_llm_cache = input_2 / "llm_deterministic_cache.json"
-    llm_cache_path = shared_cache_root / f"llm_cache_{vocab_hash[7:23]}.json"
-    if seed_llm_cache.exists() and not llm_cache_path.exists():
-        llm_cache_path.write_bytes(seed_llm_cache.read_bytes())
-
-    report = _load_or_run_shared_report(
+    report, is_cache_replay = _load_or_run_shared_report(
         corpus_path=corpus_path,
         model_manifest_path=model_manifest_path,
-        donor_bank_path=donor_bank_candidate if donor_bank_candidate.exists() else None,
-        llm_cache_path=llm_cache_path,
+        donor_bank_path=donor_bank_path,
+        donor_bank_expected_sha256=donor_bank_expected_sha256,
+        build_donor_bank=build_donor_bank,
+        seed_llm_cache_path=seed_llm_cache if seed_llm_cache.exists() else None,
         cache_dir=shared_cache_root,
-        corpus_hash=corpus_hash,
-        vocab_hash=vocab_hash,
+        run_key=run_key,
+        full_input_digests=full_input_digests,
+        run_id=str(binding["run_id"]),
+        cell_key=args.cell_key,
         n_plan=n_plan,
     )
 
@@ -148,17 +263,24 @@ def main() -> None:
     primary_ppm = int(arm_metrics["rate_ppm"])
     m_admitted = int(primary_g1b["m_admitted"])
 
-    evidence_payload = {
-        "schema_version": "Wing2PmcGate1abCellEvidence@v1",
-        "cell_key": args.cell_key,
-        "arm_key": arm_key,
-        "corpus_sha256": corpus_hash,
-        "model_manifest_sha256": vocab_hash,
-        "report": report,
+    # Emit run-owned scientific report file bound into EF v2 scientific_result.artifacts!
+    run_report_payload = {
+        **report,
+        "cell_execution_provenance": {
+            "run_id": binding["run_id"],
+            "run_cell_id": binding["run_cell_id"],
+            "cell_key": args.cell_key,
+            "arm_key": arm_key,
+            "cache_key": run_key,
+            "cache_replay": is_cache_replay,
+            "producing_run_id": report["entrypoint_cache_provenance"]["producing_run_id"],
+            "producing_cell_key": report["entrypoint_cache_provenance"]["producing_cell_key"],
+        },
     }
-    evidence_path = output_dir / f"wing2_pmc_evidence_{args.cell_key}.json"
-    evidence_bytes = (json.dumps(evidence_payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
-    evidence_path.write_bytes(evidence_bytes)
+    report_path = output_dir / "wing2_scientific_report.json"
+    report_bytes = (json.dumps(run_report_payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
+    atomic_write_bytes(report_path, report_bytes)
+    report_sha256 = sha256_bytes(report_bytes)
 
     scientific_result = {
         "schema_version": "ExperimentFoundationScientificResultPayload@v1",
@@ -180,10 +302,19 @@ def main() -> None:
                 },
             }
         ],
-        "artifacts": [],
+        "artifacts": [
+            {
+                "artifact_key": "wing2_scientific_report",
+                "artifact_kind": "wing2_scientific_report_json",
+                "content_hash": report_sha256,
+                "byte_size": len(report_bytes),
+                "media_type": "application/json",
+            }
+        ],
     }
 
     deploy_ci = primary_g1b["primary_delta_deploy_arm1_minus_arm3"]
+    strict_ci = primary_g1b["strict_zero_leakage_delta_deploy_arm1_minus_arm3"]
     mech_ci = primary_g1b["secondary_delta_mech_arm1_minus_arm2"]
     g1a_v = report["stage2_gate1a"]["table_4_8_verdict"]
 
@@ -205,9 +336,15 @@ def main() -> None:
                 "primary_encoder": primary_g1b["encoder"],
                 "local_llm_repo": report["model_manifest"]["repo_id"],
                 "arm_key": arm_key,
+                "cache_key": run_key,
+                "cache_replay": is_cache_replay,
+                "producing_run_id": report["entrypoint_cache_provenance"]["producing_run_id"],
                 "exact_topk_hit_ppm": primary_ppm,
                 "exact_topk_hit_rate": arm_metrics["rate"],
                 "exact_topk_wilson_95": arm_metrics["wilson_95"],
+                "strict_certified_prefix_rate": arm_metrics["strict_certified_prefix_rate"],
+                "full_list_L_zero_leakage_rate": arm_metrics["full_list_L_zero_leakage_rate"],
+                "zero_out_of_set_emission_rate": arm_metrics["zero_out_of_set_emission_rate"],
                 "top1_hit_rate": arm_metrics["top1_rate"],
                 "mean_reads": arm_metrics["mean_reads"],
                 "mean_tokens": arm_metrics["mean_tokens"],
@@ -216,17 +353,19 @@ def main() -> None:
                 "gate1a_verdict": g1a_v["verdict"],
                 "gate1b_deploy_delta_hat": deploy_ci["paired_ci"]["delta_hat"],
                 "gate1b_deploy_exact_ci_95": deploy_ci["paired_ci"]["ci_95"],
+                "gate1b_deploy_precision_E_satisfied": deploy_ci["precision_E_satisfied"],
                 "gate1b_deploy_verdict": deploy_ci["verdict"],
+                "gate1b_strict_zero_leak_delta_hat": strict_ci["paired_ci"]["delta_hat"],
+                "gate1b_strict_zero_leak_ci_95": strict_ci["paired_ci"]["ci_95"],
                 "gate1b_mech_delta_hat": mech_ci["paired_ci"]["delta_hat"],
                 "gate1b_mech_exact_ci_95": mech_ci["paired_ci"]["ci_95"],
-                "full_list_L_zero_leakage_rate": arm_metrics["full_list_L_zero_leakage_rate"],
-                "evidence_file": evidence_path.name,
-                "evidence_sha256": sha256_bytes(evidence_bytes),
+                "scientific_report_file": report_path.name,
+                "scientific_report_sha256": report_sha256,
             },
         },
     }
 
-    (output_dir / "result.json").write_text(canonical_json(envelope), encoding="utf-8")
+    atomic_write_bytes(output_dir / "result.json", canonical_json(envelope).encode("utf-8"))
 
 
 if __name__ == "__main__":

@@ -20,6 +20,15 @@
         "value_type": "number",
         "unit": "ppm",
         "finite_required": true
+      },
+      {
+        "rule_id": "wing2-scientific-report-artifact",
+        "rule_type": "artifact_contract@v1",
+        "artifact_kind": "wing2_scientific_report_json",
+        "file_name": "wing2_scientific_report.json",
+        "required_cardinality": 1,
+        "content_hash_required": true,
+        "parser_binding": "scientific_result_parser@v1"
       }
     ],
     "scientific_contract": {
@@ -40,7 +49,14 @@
           }
         }
       ],
-      "artifact_slots": [],
+      "artifact_slots": [
+        {
+          "artifact_key": "wing2_scientific_report",
+          "ordinal": 1,
+          "artifact_kind": "wing2_scientific_report_json",
+          "required_rule_id": "wing2-scientific-report-artifact"
+        }
+      ],
       "comparison_rules": [
         {
           "comparison_key": "delta_deploy_arm1_minus_arm3",

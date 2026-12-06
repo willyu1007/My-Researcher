@@ -89,6 +89,45 @@ interface PersistedLocalJobStateV1 {
   timeout_seconds: number;
 }
 
+interface PersistedLocalExitReceiptV1 {
+  schema_version: 'LocalProcessExitReceipt@v1';
+  job_id: string;
+  exit_code: number | null;
+  signal: string | null;
+  finished_at: string;
+}
+
+/**
+ * Surviving detached child supervisor run via process.execPath inside the detached process group.
+ * Even if the parent backend exits or restarts before the child finishes, this supervisor atomically
+ * writes exit.json on termination so restart reconciliation can verify exit status + result.json.
+ */
+const DETACHED_EXIT_RECEIPT_SUPERVISOR_JS = [
+  'const { spawn } = require("node:child_process");',
+  'const { renameSync, writeFileSync } = require("node:fs");',
+  'const [exitPath, jobId, execPath, ...execArgs] = process.argv.slice(1);',
+  'let settled = false;',
+  'function writeReceipt(code, sig) {',
+  '  if (settled) return;',
+  '  settled = true;',
+  '  const payload = JSON.stringify({',
+  '    schema_version: "LocalProcessExitReceipt@v1",',
+  '    job_id: jobId,',
+  '    exit_code: typeof code === "number" ? code : null,',
+  '    signal: typeof sig === "string" ? sig : null,',
+  '    finished_at: new Date().toISOString(),',
+  '  }, null, 2) + "\\n";',
+  '  const tmp = exitPath + "." + process.pid + ".tmp";',
+  '  try { writeFileSync(tmp, payload, "utf8"); renameSync(tmp, exitPath); } catch {}',
+  '}',
+  'const child = spawn(execPath, execArgs, { stdio: "inherit" });',
+  'for (const sig of ["SIGTERM", "SIGINT"]) {',
+  '  process.on(sig, () => { if (child.pid) { try { process.kill(child.pid, sig); } catch {} } });',
+  '}',
+  'child.once("error", () => { writeReceipt(1, null); process.exit(1); });',
+  'child.once("exit", (code, sig) => { writeReceipt(code, sig); process.exit(typeof code === "number" ? code : 1); });',
+].join('\n');
+
 const MAX_RESULT_BYTES = 16 * 1024 * 1024;
 const ALLOWED_HOST_ENV_KEYS = [
   'PATH',
@@ -180,15 +219,20 @@ export class ExperimentFoundationLocalProcessTransportV1 {
     }
 
     const jobId = `local_${req.label}`;
+    const exitReceiptPath = this.exitReceiptFilePath(attemptDir);
     const startedAt = this.now();
     let child: ChildProcess;
     try {
-      child = spawn(executable, args, {
-        cwd: req.cwd,
-        env: childEnv,
-        detached: true,
-        stdio: ['ignore', stdoutFd, stderrFd],
-      });
+      child = spawn(
+        process.execPath,
+        ['-e', DETACHED_EXIT_RECEIPT_SUPERVISOR_JS, '--', exitReceiptPath, jobId, executable, ...args],
+        {
+          cwd: req.cwd,
+          env: childEnv,
+          detached: true,
+          stdio: ['ignore', stdoutFd, stderrFd],
+        },
+      );
     } catch (error) {
       closeSync(stdoutFd);
       closeSync(stderrFd);
@@ -426,6 +470,71 @@ export class ExperimentFoundationLocalProcessTransportV1 {
     return path.join(attemptDir, 'state.json');
   }
 
+  private exitReceiptFilePath(attemptDir: string): string {
+    return path.join(attemptDir, 'exit.json');
+  }
+
+  private readExitReceiptIfPresent(
+    attemptDir: string,
+    expectedJobId: string,
+  ): PersistedLocalExitReceiptV1 | null {
+    const file = this.exitReceiptFilePath(attemptDir);
+    if (!existsSync(file)) return null;
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
+      if (
+        !parsed
+        || typeof parsed !== 'object'
+        || Array.isArray(parsed)
+      ) {
+        return null;
+      }
+      const rec = parsed as Record<string, unknown>;
+      if (
+        rec.schema_version !== 'LocalProcessExitReceipt@v1'
+        || rec.job_id !== expectedJobId
+        || typeof rec.finished_at !== 'string'
+        || !(rec.exit_code === null || typeof rec.exit_code === 'number')
+        || !(rec.signal === null || typeof rec.signal === 'string')
+      ) {
+        return null;
+      }
+      return {
+        schema_version: 'LocalProcessExitReceipt@v1',
+        job_id: rec.job_id,
+        exit_code: rec.exit_code,
+        signal: rec.signal,
+        finished_at: rec.finished_at,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private hasValidCanonicalResultEnvelope(input: LocalProcessTransportInputV1): boolean {
+    const resultPath = path.join(input.materialized.run_request.output_dir, 'result.json');
+    if (!existsSync(resultPath)) return false;
+    try {
+      const stats = statSync(resultPath);
+      if (!stats.isFile() || stats.size > MAX_RESULT_BYTES) return false;
+      const rawBytes = readFileSync(resultPath, 'utf8');
+      const envelope: unknown = JSON.parse(rawBytes);
+      if (!resultValid(envelope)) return false;
+      const canonical = canonicalizeExperimentV2Json(envelope);
+      if (canonical !== rawBytes) return false;
+      const expected = {
+        ...input.materialized.record.redacted_manifest.source_binding,
+        parser_profile_version: input.task_spec.io_snapshot.parser_profile_version,
+        parser_profile_hash: input.task_spec.io_snapshot.parser_profile_hash,
+      };
+      return !Object.entries(expected).some(
+        ([key, value]) => envelope[key as keyof typeof envelope] !== value,
+      );
+    } catch {
+      return false;
+    }
+  }
+
   private writeStateAtomic(attemptDir: string, state: PersistedLocalJobStateV1): void {
     mkdirSync(attemptDir, { recursive: true });
     const target = this.stateFilePath(attemptDir);
@@ -494,15 +603,34 @@ export class ExperimentFoundationLocalProcessTransportV1 {
     if (isTerminalStage(state.stage)) return state;
     if (isPidAlive(state.pid)) return state;
     // Process exited without parent callback updating state (e.g. across backend restart).
-    // Fail closed to ERROR rather than guessing exit status.
     const latest = this.readStateIfPresent(input);
     if (latest && isTerminalStage(latest.stage)) return latest;
+
+    const attemptDir = this.attemptDir(input.materialized);
+    const receipt = this.readExitReceiptIfPresent(attemptDir, state.job_id);
+    if (receipt) {
+      const succeeded =
+        receipt.exit_code === 0
+        && receipt.signal === null
+        && this.hasValidCanonicalResultEnvelope(input);
+      const recovered: PersistedLocalJobStateV1 = {
+        ...state,
+        stage: succeeded ? 'COMPLETED' : 'ERROR',
+        finished_at: receipt.finished_at,
+        exit_code: receipt.exit_code,
+        signal: receipt.signal,
+      };
+      this.writeStateAtomic(attemptDir, recovered);
+      return recovered;
+    }
+
+    // No valid exit receipt from surviving supervisor -> fail closed to ERROR.
     const crashed: PersistedLocalJobStateV1 = {
       ...state,
       stage: 'ERROR',
       finished_at: this.now(),
     };
-    this.writeStateAtomic(this.attemptDir(input.materialized), crashed);
+    this.writeStateAtomic(attemptDir, crashed);
     return crashed;
   }
 

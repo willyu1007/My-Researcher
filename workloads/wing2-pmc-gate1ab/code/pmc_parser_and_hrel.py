@@ -33,30 +33,55 @@ from dataclasses import dataclass
 # ---------------------------------------------------------------------------
 # 1. Full-stream zero-leakage masking (preserves clinical doses/timepoints/arms)
 # ---------------------------------------------------------------------------
+# 1. Full-Stream Zero-Leakage Masker & Detector (extended for all PMC pointer forms)
+# ---------------------------------------------------------------------------
+ROMAN_TOKEN = r"(?:M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{1,3})|V|X|L)"
 NUMBER_TOKEN = (
     r"(?:"
     r"\([A-Za-z]?\d+(?:\.\d+)*[a-zA-Z]?\)"
     r"|[A-Z]\.\d+(?:\.\d+)*[a-zA-Z]?"
     r"|[SsEe]?\d+(?:\.\d+)*[a-zA-Z]?"
+    r"|(?:[IVX]{2,4}|[IVX])(?=\b)"
     r"|[A-Z](?=\b)"
     r")"
 )
 
 POINTER_HEAD = (
-    r"(?:(?:Supplementary|Supplemental|Online|Appendix|Additional|Web|Extended\s+Data)\s+)?"
-    r"(?:Tables?|Tbl\.?|eTables?|Figures?|Figs?\.?|eFigs?\.?|eFigures?|Sections?|Secs?\.?|"
+    r"(?:(?:Supplementary|Supplemental|Online|Appendix|Additional|Web|Extended\s+Data|Supporting|Data)\s+)?"
+    r"(?:Tables?|Tbl\.?|Tab\.?|eTables?|Figures?|Figs?\.?|eFigs?\.?|eFigures?|Sections?|Secs?\.?|"
     r"Appendix|Appendices|App\.?|Theorems?|Thms?\.?|Lemmas?|Lems?\.?|Propositions?|Props?\.?|"
     r"Corollaries|Corollary|Cors?\.?|Definitions?|Defs?\.?|Remarks?|Equations?|Eqs?\.?|"
-    r"Algorithms?|Algs?\.?|Files?|Box|Boxes|Charts?|Panels?)"
+    r"Algorithms?|Algs?\.?|Files?|Box|Boxes|Charts?|Panels?|Materials?|Information|Data|"
+    r"Texts?|Resources?|Supplements?|Items?|Documents?|Exhibits?|Plates?|Schemes?|Listings?)"
+)
+
+# Dotted abbreviations allow optional space after dot (e.g. Fig.2, Tbl.1, Sec.3, Eq.2);
+# non-dotted heads require whitespace (e.g. Table II, Supplemental Material 2).
+POINTER_HEAD_DOTTED = (
+    r"(?:(?:Supplementary|Supplemental|Online|Appendix|Additional|Web|Extended\s+Data|Supporting)\s+)?"
+    r"(?:Tbl|Tab|Figs?|eFigs?|Secs?|App|Thms?|Lems?|Props?|Cors?|Defs?|Eqs?|Algs?)\."
 )
 
 POINTER_RE = re.compile(
-    rf"\b({POINTER_HEAD})[\s~\xa0]+{NUMBER_TOKEN}"
+    rf"\b(?:({POINTER_HEAD_DOTTED})[\s~\xa0]*{NUMBER_TOKEN}"
+    rf"|({POINTER_HEAD})[\s~\xa0]+{NUMBER_TOKEN}"
+    rf"|({POINTER_HEAD})(?=\d)\d+(?:\.\d+)*[a-zA-Z]?)"
     rf"(?:[\s~\xa0]*(?:and|to|through|–|-|,|&)[\s~\xa0]*{NUMBER_TOKEN})*",
     re.I,
 )
 
-STANDALONE_SUPP_CODE_RE = re.compile(r"\b(?:eTable|eFig(?:ure)?|Table|Fig(?:ure)?)\s*[SsEe]\d+[a-zA-Z]?\b", re.I)
+# Catch prefix-coded pointers like "S1 Table", "S2 Fig.", "S1A Figure", "e1 Table", "S3 Text", "S4 File"
+PREFIX_CODE_POINTER_RE = re.compile(
+    r"\b(?:[SsEe]\d+[a-zA-Z]?)\s+"
+    r"(?:Tables?|Tbl\.?|Tab\.?|Figures?|Figs?\.?|Texts?|Files?|Materials?|Data|Appendix|Appendices|"
+    r"Sections?|Secs?\.?|Panels?|Boxes?|Charts?|Supplements?|Items?|Checklists?)\b",
+    re.I,
+)
+
+STANDALONE_SUPP_CODE_RE = re.compile(
+    r"\b(?:eTable|eFig(?:ure)?|Table|Fig(?:ure)?|Tab\.?|Tbl\.?|Fig\.?)\s*[SsEe]\d+[a-zA-Z]?\b",
+    re.I,
+)
 
 LATEX_MASK_PATTERNS = [
     (re.compile(r"\\hyperref(?:\[[^\]]*\])?\{([^}]*)\}"), r"\1"),
@@ -71,9 +96,13 @@ LATEX_MASK_PATTERNS = [
 STRICT_LEAK_RE = re.compile(
     r"\\(?:ref|eqref|cref|Cref|autoref|nameref|hyperref|label|cite[a-zA-Z]*|texorpdfstring)\b"
     r"|<xref\b|<label\b"
-    r"|\b(?:Table|Tables|Tbl\.?|eTable|eTables|Fig\.?|Figs\.?|Figure|Figures|eFig\.?|eFigure|"
-    r"Section|Sections|Sec\.?|Appendix|Theorem|Lemma|Proposition|Corollary|Equation|Eq\.?|Panel)"
-    r"[\s~\xa0]+(?:\([A-Za-z]?\d+(?:\.\d+)*\)|[A-Z]\.\d+(?:\.\d+)*|[SsEe]?\d+(?:\.\d+)*[a-zA-Z]?)\b",
+    r"|\b(?:[SsEe]\d+[a-zA-Z]?)\s+(?:Tables?|Tbl\.?|Tab\.?|Figures?|Figs?\.?|Texts?|Files?|Materials?|Data|Appendix|Sections?|Panels?|Supplements?)\b"
+    r"|\b(?:Tbl|Tab|Figs?|eFigs?|Secs?|App|Eqs?)\.[\s~\xa0]*(?:\([A-Za-z]?\d+(?:\.\d+)*\)|[A-Z]\.\d+(?:\.\d+)*|[SsEe]?\d+(?:\.\d+)*[a-zA-Z]?|(?:[IVX]{2,4}|[IVX])\b)"
+    r"|\b(?:(?:Supplementary|Supplemental|Online|Appendix|Additional|Web|Extended\s+Data|Supporting|Data)\s+)?"
+    r"(?:Table|Tables|Tbl\.?|Tab\.?|eTable|eTables|Fig\.?|Figs\.?|Figure|Figures|eFig\.?|eFigure|"
+    r"Section|Sections|Sec\.?|Appendix|Appendices|Theorem|Lemma|Proposition|Corollary|Equation|Eq\.?|Panel|"
+    r"Material|Materials|Supplement|Supplements|File|Files|Resource|Resources)"
+    r"(?:[\s~\xa0]+(?:\([A-Za-z]?\d+(?:\.\d+)*\)|[A-Z]\.\d+(?:\.\d+)*|[SsEe]?\d+(?:\.\d+)*[a-zA-Z]?|(?:[IVX]{2,4}|[IVX])\b)|\d+(?:\.\d+)*[a-zA-Z]?)",
     re.I,
 )
 
@@ -83,8 +112,9 @@ def mask_text(text: str) -> str:
     out = text.replace("\xa0", " ").replace("\u2009", " ").replace("~", " ")
     for pat, rep in LATEX_MASK_PATTERNS:
         out = pat.sub(rep, out)
+    out = PREFIX_CODE_POINTER_RE.sub("[PTR] [NUM]", out)
     out = STANDALONE_SUPP_CODE_RE.sub("[PTR] [NUM]", out)
-    out = POINTER_RE.sub(r"\1 [NUM]", out)
+    out = POINTER_RE.sub(lambda m: f"{m.group(1) or m.group(2) or m.group(3)} [NUM]", out)
     out = re.sub(r"\s+", " ", out).strip()
     return out
 
@@ -190,32 +220,59 @@ def parse_table_zones(table_wrap: ET.Element) -> dict:
             caption_body = " ".join(sents[1:]).strip() if len(sents) > 1 else ""
 
     header_rows: list[list[str]] = []
+    column_header_paths: list[str] = []
     body_rows: list[dict] = []
     tbl = table_wrap.find(".//table")
     if tbl is not None:
         thead = tbl.find("thead")
         if thead is not None:
             for tr in thead.findall("tr"):
-                row_cells = [extract_xml_text_with_masked_xref(c)[1] for c in tr if _local_tag(c) in ("th", "td")]
-                if any(row_cells):
-                    header_rows.append(row_cells)
-        flat_headers = header_rows[-1] if header_rows else []
+                expanded: list[str] = []
+                for c in tr:
+                    if _local_tag(c) not in ("th", "td"):
+                        continue
+                    txt = extract_xml_text_with_masked_xref(c)[1]
+                    try:
+                        cspan = max(1, min(32, int(c.attrib.get("colspan", "1"))))
+                    except ValueError:
+                        cspan = 1
+                    expanded.extend([txt] * cspan)
+                if any(expanded):
+                    header_rows.append(expanded)
+        max_cols = max((len(r) for r in header_rows), default=0)
+        for c_idx in range(max_cols):
+            parts_h: list[str] = []
+            for hr in header_rows:
+                val = hr[c_idx] if c_idx < len(hr) else ""
+                if val and (not parts_h or parts_h[-1] != val):
+                    parts_h.append(val)
+            column_header_paths.append(" | ".join(parts_h))
+
         tbody = tbl.find("tbody")
         row_nodes = tbody.findall("tr") if tbody is not None else [tr for tr in tbl.findall("tr") if thead is None]
         current_group_header = ""
         for r_idx, tr in enumerate(row_nodes):
-            cells = [extract_xml_text_with_masked_xref(c)[1] for c in tr if _local_tag(c) in ("th", "td")]
+            cells: list[str] = []
+            for c in tr:
+                if _local_tag(c) not in ("th", "td"):
+                    continue
+                txt = extract_xml_text_with_masked_xref(c)[1]
+                try:
+                    cspan = max(1, min(32, int(c.attrib.get("colspan", "1"))))
+                except ValueError:
+                    cspan = 1
+                cells.extend([txt] * cspan)
             if not any(cells):
                 continue
             non_empty = [c for c in cells if c]
-            if len(non_empty) == 1 and len(cells) >= 2:
+            if len(set(non_empty)) == 1 and len(cells) >= 2 and all((x == "" or x == non_empty[0]) for x in cells):
                 current_group_header = non_empty[0]
                 continue
             row_label = cells[0] if cells else ""
             paired_cells = []
             for c_idx, val in enumerate(cells):
-                col_h = flat_headers[c_idx] if c_idx < len(flat_headers) else ""
-                paired_cells.append({"header": col_h, "value": val})
+                col_h = column_header_paths[c_idx] if c_idx < len(column_header_paths) else ""
+                paired_cells.append({"col_index": c_idx, "header": col_h, "value": val})
             body_rows.append(
                 {
                     "row_index": r_idx,
@@ -241,6 +298,7 @@ def parse_table_zones(table_wrap: ET.Element) -> dict:
         "caption_title": caption_title,
         "caption_body": caption_body,
         "header_rows": header_rows,
+        "column_header_paths": column_header_paths,
         "body_rows": body_rows,
         "table_foot": table_foot,
     }
@@ -248,6 +306,12 @@ def parse_table_zones(table_wrap: ET.Element) -> dict:
 
 RESULTS_TITLE_RE = re.compile(r"\b(results?|findings?|outcomes?)\b", re.I)
 NON_RESULTS_TITLE_RE = re.compile(r"\b(methods?|materials?|introduction|background|discussion|conclusions?|acknowledg|funding|references|abbreviations)\b", re.I)
+METHODS_TITLE_RE = re.compile(
+    r"^\s*(?:[\dIVX]+(?:\.\d+)*\.?\s*)?(?:materials?\s+and\s+|patients?\s+and\s+|subjects?\s+and\s+)?"
+    r"(?:methods?|methodology|materials?|study\s+design|trial\s+design|experimental\s+design|experimental\s+procedures?)\b",
+    re.I,
+)
+DISCUSS_OR_RESULT_TITLE_RE = re.compile(r"\b(results?|findings?|discussion|conclusions?|acknowledg|funding|references)\b", re.I)
 
 
 def extract_license_info(root: ET.Element) -> dict:
@@ -361,6 +425,7 @@ def parse_pmc_xml_bytes(pmcid: str, xml_bytes: bytes) -> dict:
     body = root.find(".//body")
     has_body = body is not None
     has_results_section = False
+    has_methods_section = False
 
     def is_results_sec(node: ET.Element, title_txt: str, parent_in_results: bool, depth: int) -> bool:
         if parent_in_results:
@@ -370,19 +435,37 @@ def parse_pmc_xml_bytes(pmcid: str, xml_bytes: bytes) -> dict:
             return True
         if depth <= 1 and title_txt and RESULTS_TITLE_RE.search(title_txt) and not NON_RESULTS_TITLE_RE.search(title_txt):
             return True
-        # Handle combined "Results and Discussion" only if Results appears explicitly at top level
         if depth <= 1 and re.match(r"^\s*\d*\.?\s*results?\b", title_txt, re.I):
             return True
         return False
 
-    def walk_sec(node: ET.Element, sec_path: list[str], parent_in_results: bool, depth: int) -> None:
-        nonlocal has_results_section
+    def is_methods_sec(node: ET.Element, title_txt: str, parent_in_methods: bool, in_res: bool, depth: int) -> bool:
+        if in_res:
+            return False
+        sec_type = (node.attrib.get("sec-type") or "").strip().lower()
+        if "discuss" in sec_type or "result" in sec_type or "conclus" in sec_type:
+            return False
+        if title_txt and DISCUSS_OR_RESULT_TITLE_RE.search(title_txt):
+            return False
+        if parent_in_methods:
+            return True
+        if any(k in sec_type for k in ("method", "material", "subjects", "patients")):
+            return True
+        if depth <= 1 and title_txt and METHODS_TITLE_RE.search(title_txt):
+            return True
+        return False
+
+    def walk_sec(node: ET.Element, sec_path: list[str], parent_in_results: bool, parent_in_methods: bool, depth: int) -> None:
+        nonlocal has_results_section, has_methods_section
         t_el = node.find("title")
         t_txt = re.sub(r"\s+", " ", "".join(t_el.itertext()).replace("\xa0", " ")).strip() if t_el is not None else ""
         cur_path = sec_path + ([t_txt] if t_txt else [])
         in_res = is_results_sec(node, t_txt, parent_in_results, depth)
+        in_meth = is_methods_sec(node, t_txt, parent_in_methods, in_res, depth)
         if in_res:
             has_results_section = True
+        if in_meth:
+            has_methods_section = True
         sec_id = (node.attrib.get("id") or "").strip()
         first_uid_in_sec: str | None = None
 
@@ -407,6 +490,7 @@ def parse_pmc_xml_bytes(pmcid: str, xml_bytes: bytes) -> dict:
                             "section": sec_str,
                             "masked_section": mask_text(sec_str),
                             "in_results": in_res,
+                            "in_methods": in_meth,
                             "xml_ids": [pid_attr] if pid_attr else [],
                             "xrefs": xrefs,
                             "raw_text": raw,
@@ -423,7 +507,7 @@ def parse_pmc_xml_bytes(pmcid: str, xml_bytes: bytes) -> dict:
             elif tag == "fig":
                 add_float(ch, cur_path, in_res, "figure", "F")
             elif tag == "sec":
-                walk_sec(ch, cur_path, in_res, depth + 1)
+                walk_sec(ch, cur_path, in_res, in_meth, depth + 1)
             else:
                 for tw in ch.findall(".//table-wrap"):
                     add_float(tw, cur_path, in_res, "table", "T")
@@ -434,7 +518,7 @@ def parse_pmc_xml_bytes(pmcid: str, xml_bytes: bytes) -> dict:
             id_to_uid[sec_id] = first_uid_in_sec
 
     if body is not None:
-        walk_sec(body, [], False, 0)
+        walk_sec(body, [], False, False, 0)
     # Also parse floats placed in <floats-group> or <back>/<app-group>
     for container_tag in ("floats-group", "app-group"):
         for c_el in root.findall(f".//{container_tag}"):
@@ -459,12 +543,8 @@ def parse_pmc_xml_bytes(pmcid: str, xml_bytes: bytes) -> dict:
         u["resolved_target_uids"] = resolved_uids
         u["unresolved_rids"] = unresolved_rids
 
-    # Extract Methods text separately (for blinded Gate 1B q_0 authoring context!)
-    methods_units = [
-        u for u in units
-        if u["kind"] == "paragraph" and re.search(r"\b(methods?|materials?|design|participants?|interventions?|outcomes?)\b", u["section"], re.I)
-        and not u["in_results"]
-    ]
+    # Extract Methods text STRICTLY from positively identified Methods sections (NEVER Discussion or Abstract!)
+    methods_units = [u for u in units if u["kind"] == "paragraph" and u.get("in_methods")]
     abstract_units = [u for u in units if u["kind"] == "abstract"]
 
     # Zero-leakage check over ALL masked unit texts, sections, and table zones
@@ -477,6 +557,8 @@ def parse_pmc_xml_bytes(pmcid: str, xml_bytes: bytes) -> dict:
             leak_streams[f"{u['uid']}:cap_title"] = tz["caption_title"]
             leak_streams[f"{u['uid']}:cap_body"] = tz["caption_body"]
             leak_streams[f"{u['uid']}:foot"] = tz["table_foot"]
+            for h_idx, h_path in enumerate(tz.get("column_header_paths", [])):
+                leak_streams[f"{u['uid']}:colhdr{h_idx}"] = h_path
             for r in tz["body_rows"]:
                 leak_streams[f"{u['uid']}:row{r['row_index']}"] = r["row_text"]
     assert_zero_stream_leaks(leak_streams, context_id=pmcid)
@@ -489,12 +571,14 @@ def parse_pmc_xml_bytes(pmcid: str, xml_bytes: bytes) -> dict:
         "license": license_info,
         "has_body": has_body,
         "has_results_section": has_results_section,
+        "has_methods_section": has_methods_section and bool(methods_units),
         "n_units": len(units),
         "n_tables": sum(1 for u in units if u["kind"] == "table"),
         "n_figures": sum(1 for u in units if u["kind"] == "figure"),
         "n_results_paragraphs": sum(1 for u in units if u["kind"] == "paragraph" and u["in_results"]),
+        "n_methods_paragraphs": len(methods_units),
         "abstract_masked": " ".join(u["masked_text"] for u in abstract_units).strip(),
-        "methods_masked": " ".join(u["masked_text"] for u in methods_units[:6]).strip(),
+        "methods_masked": " ".join(u["masked_text"] for u in methods_units[:8]).strip(),
         "units": units,
     }
 
@@ -520,9 +604,23 @@ def content_tokens(masked_text: str) -> list[str]:
     return [t for t in toks if t not in ANCHOR_STOPWORDS]
 
 
+def _normalized_table_signature(unit: dict) -> str:
+    """Canonical masked content signature of a table for post-mask indistinguishability checks."""
+    tz = unit.get("table_zones") or {}
+    parts = [
+        tz.get("caption_title", ""),
+        tz.get("caption_body", ""),
+        " ".join(tz.get("column_header_paths", [])),
+        " ".join(r.get("row_text", "") for r in tz.get("body_rows", [])),
+    ]
+    raw = " ".join(p for p in parts if p)
+    return re.sub(r"\s+", " ", re.sub(r"\[(?:XREF|CITE|NUM|LABEL|REF|PTR)\]", " ", raw).lower()).strip()
+
+
 def select_first_recoverable_results_anchor(parsed: dict) -> dict:
-    """Walk Results paragraphs in natural XML order; pick FIRST whose full target set is
-    text/table-decidable and semantically recoverable from masked text (pilot_protocol.md v4.1)."""
+    """Walk Results paragraphs in natural XML order; log disposition for EVERY skipped paragraph and
+    pick the FIRST paragraph whose full target set P_q* is text/table-decidable, non-ambiguous under
+    masking (no identical/indistinguishable distractor in D_q), and semantically recoverable."""
     if not parsed["has_body"] or not parsed["has_results_section"]:
         return {
             "status": "unresolved_no_results_or_body",
@@ -533,6 +631,9 @@ def select_first_recoverable_results_anchor(parsed: dict) -> dict:
         }
 
     unit_by_uid = {u["uid"]: u for u in parsed["units"]}
+    all_tables = [u["uid"] for u in parsed["units"] if u["kind"] == "table"]
+    table_sigs = {uid: _normalized_table_signature(unit_by_uid[uid]) for uid in all_tables}
+    table_toks_map = {uid: set(content_tokens(unit_by_uid[uid]["masked_text"])) for uid in all_tables}
     results_paras = [u for u in parsed["units"] if u["kind"] == "paragraph" and u["in_results"]]
     rejected: list[dict] = []
     saw_any_xref = False
@@ -542,45 +643,95 @@ def select_first_recoverable_results_anchor(parsed: dict) -> dict:
     for p in results_paras:
         raw_xrefs = p["xrefs"]
         if not raw_xrefs:
+            rejected.append({"uid": p["uid"], "reason": "no_internal_xref"})
             continue
         saw_any_xref = True
         targets = p["resolved_target_uids"]
         if p["unresolved_rids"]:
-            rejected.append({"uid": p["uid"], "reason": "has_unresolved_supplementary_or_external_rid", "unresolved_rids": p["unresolved_rids"], "resolved_target_uids": targets})
+            rejected.append(
+                {
+                    "uid": p["uid"],
+                    "reason": "has_unresolved_supplementary_or_external_rid",
+                    "unresolved_rids": p["unresolved_rids"],
+                    "resolved_target_uids": targets,
+                }
+            )
             continue
         if not targets:
             rejected.append({"uid": p["uid"], "reason": "unresolvable_rid", "unresolved_rids": p["unresolved_rids"]})
             continue
 
-        # Check ALL targets in the paragraph's full target set P_q*
         target_kinds = [unit_by_uid[t]["kind"] for t in targets]
         if any(k == "figure" for k in target_kinds):
             saw_figure_only = True
             rejected.append({"uid": p["uid"], "reason": "target_includes_unreadable_figure_U_fig", "target_uids": targets, "target_kinds": target_kinds})
             continue
-        # Require homogeneous deterministic type gate (table-only or section/paragraph-only)
         if not all(k == "table" for k in target_kinds):
             rejected.append({"uid": p["uid"], "reason": "non_table_mixed_target", "target_uids": targets, "target_kinds": target_kinds})
             continue
 
-        # Check post-mask semantic recoverability of anchor + targets
-        anchor_toks = content_tokens(p["masked_text"])
+        # Post-mask semantic recoverability check 1: anchor & target non-empty masked content
+        anchor_toks = set(content_tokens(p["masked_text"]))
         clean_anchor_len = len(re.sub(r"\[(?:XREF|CITE|NUM|LABEL|REF|PTR)\]|\s+", " ", p["masked_text"]).strip())
         if clean_anchor_len < 40 or len(anchor_toks) < 4:
             saw_mask_unrecoverable = True
             rejected.append({"uid": p["uid"], "reason": "anchor_boilerplate_unrecoverable_U_mask", "n_tokens": len(anchor_toks)})
             continue
 
-        # Verify every target table has non-empty masked content
-        empty_targets = [t for t in targets if len(content_tokens(unit_by_uid[t]["masked_text"])) < 3]
+        empty_targets = [t for t in targets if len(table_toks_map.get(t, set())) < 3]
         if empty_targets:
             saw_mask_unrecoverable = True
             rejected.append({"uid": p["uid"], "reason": "target_table_empty_U_mask", "empty_targets": empty_targets})
             continue
 
-        # Verify non-trivial candidate type gate D_q (all tables in the paper; P_q* subset of D_q)
-        all_tables = [u["uid"] for u in parsed["units"] if u["kind"] == "table"]
-        assert set(targets).issubset(set(all_tables))
+        # Post-mask recoverability check 2: anti-ambiguity — NO distractor in D_q \ P_q* may be
+        # text-identical or indistinguishable (Jaccard >= 0.98 with identical caption/headers) to any target!
+        target_set = set(targets)
+        ambiguous_pairs: list[dict] = []
+        for t in targets:
+            t_sig = table_sigs[t]
+            t_toks = table_toks_map[t]
+            for d in all_tables:
+                if d in target_set:
+                    continue
+                d_sig = table_sigs[d]
+                if t_sig == d_sig:
+                    ambiguous_pairs.append({"target": t, "distractor": d, "kind": "identical_masked_content"})
+                    continue
+                d_toks = table_toks_map[d]
+                jacc = len(t_toks & d_toks) / max(1, len(t_toks | d_toks))
+                t_cap = (unit_by_uid[t].get("table_zones") or {}).get("caption_title", "").strip().lower()
+                d_cap = (unit_by_uid[d].get("table_zones") or {}).get("caption_title", "").strip().lower()
+                if jacc >= 0.98 and t_cap == d_cap:
+                    ambiguous_pairs.append({"target": t, "distractor": d, "kind": "near_identical_caption_and_body"})
+        if ambiguous_pairs:
+            saw_mask_unrecoverable = True
+            rejected.append(
+                {
+                    "uid": p["uid"],
+                    "reason": "ambiguous_indistinguishable_distractor_U_mask",
+                    "target_uids": targets,
+                    "ambiguous_pairs": ambiguous_pairs,
+                }
+            )
+            continue
+
+        # Post-mask recoverability check 3: verify positive masked lexical/domain alignment between anchor+section and EVERY target
+        anchor_context_toks = anchor_toks | set(content_tokens(p.get("masked_section", "")))
+        unaligned_targets = [t for t in targets if len(anchor_context_toks & table_toks_map[t]) == 0]
+        if unaligned_targets:
+            saw_mask_unrecoverable = True
+            rejected.append(
+                {
+                    "uid": p["uid"],
+                    "reason": "zero_masked_lexical_grounding_U_mask",
+                    "target_uids": targets,
+                    "unaligned_targets": unaligned_targets,
+                }
+            )
+            continue
+
+        assert target_set.issubset(set(all_tables))
         return {
             "status": "decidable",
             "selected_anchor_uid": p["uid"],
@@ -593,7 +744,6 @@ def select_first_recoverable_results_anchor(parsed: dict) -> dict:
             "rejected_candidates": rejected,
         }
 
-    # No decidable anchor found: strictly separate verified absence vs unresolved
     if not saw_any_xref:
         status = "verified_no_qualifying_structure"
     elif saw_mask_unrecoverable:
@@ -687,15 +837,33 @@ def parse_query_role_contract(query_text: str) -> dict:
             role_slots.append({"slot": "modeled_subject", "phrase": subject_match.group(1).strip(), "tokens": sorted(cand_toks)})
             subject_tokens |= cand_toks
 
-    # 3. Timepoint / dose binding if present in positive clause (e.g., "12 weeks", "6 months", "50 mg")
+    # 3. Treatment arm / comparator group slot if explicitly named in positive clause
+    arm_tokens: set[str] = set()
+    for m in re.finditer(r"\b(placebo|sham|vehicle|untreated|treated|intervention|control\s+arm|control\s+group|active\s+arm|standard\s+care)\b", pos_clause, re.I):
+        toks = _norm_tokens(m.group(0)) - {"arm", "group"}
+        if toks:
+            role_slots.append({"slot": "arm_or_group", "phrase": m.group(0).strip().lower(), "tokens": sorted(toks)})
+            arm_tokens |= toks
+
+    # 4. Timepoint / dose binding if present in positive clause (e.g., "12 weeks", "6 months", "50 mg")
     for m in re.finditer(r"\b(\d+(?:\.\d+)?\s*(?:mg|mcg|ug|ml|g|iu|days?|weeks?|months?|years?|hours?|min(?:utes?)?))\b", pos_clause, re.I):
         role_slots.append({"slot": "dose_or_timepoint", "phrase": m.group(1).lower().strip(), "tokens": [m.group(1).lower().strip()]})
 
-    # 4. Remaining salient content tokens as fallback binding if fewer than 2 explicit slots extracted
+    # 5. Remaining salient content tokens as fallback binding if no explicit slots extracted
     if not role_slots:
         salient = [t for t in re.findall(r"[a-z][a-z0-9\-]{2,}", pos_clause.lower()) if t not in QUERY_STOP]
         if salient:
             role_slots.append({"slot": "salient_core", "phrase": " ".join(salient[:5]), "tokens": sorted(set(salient[:5]))})
+
+    # Deduplicate identical slot token sets while preserving order
+    dedup_slots: list[dict] = []
+    seen_s: set[tuple[str, tuple[str, ...]]] = set()
+    for s in role_slots:
+        sk = (s["slot"], tuple(s["tokens"]))
+        if sk not in seen_s:
+            seen_s.add(sk)
+            dedup_slots.append(s)
+    role_slots = dedup_slots
 
     # Contrast exclusion tokens unique to negative contrast clause
     pos_all_toks = _norm_tokens(pos_clause)
@@ -715,8 +883,9 @@ def parse_query_role_contract(query_text: str) -> dict:
 def extract_candidate_role_tuples(unit: dict) -> list[dict]:
     """CANDIDATE-ONLY PARSER: sees ONLY one masked candidate unit (zero access to query or gold).
 
-    Emits structured role tuples strictly separating primary zones (caption_title, header+body_row,
-    single sentence) from footnote-only text.
+    Preserves cell-to-column-header bindings cleanly: NEVER concatenates distinct column headers
+    together into one tuple, preventing cross-column role misbinding (e.g. 'placebo at 24 weeks'
+    + 'treated at 12 weeks' cannot falsely bind 'placebo at 12 weeks').
     """
     tuples: list[dict] = []
     sec = unit.get("masked_section", "")
@@ -724,32 +893,75 @@ def extract_candidate_role_tuples(unit: dict) -> list[dict]:
         tz = unit.get("table_zones") or {}
         cap_title = tz.get("caption_title", "")
         cap_body = tz.get("caption_body", "")
-        headers_flat = " ".join(" ".join(r) for r in tz.get("header_rows", []))
-        # Primary tuple 1: Table title + section + column headers (primary modeled subject!)
-        primary_subject_text = " ".join(x for x in (cap_title, cap_body, headers_flat, sec) if x).strip()
+        col_headers = tz.get("column_header_paths") or (tz.get("header_rows")[-1] if tz.get("header_rows") else [])
+
+        # Primary tuple 1: Table caption + section ONLY (zero cross-column header concatenation!)
+        caption_subject_text = " ".join(x for x in (cap_title, cap_body, sec) if x).strip()
         tuples.append(
             {
-                "zone": "table_primary_subject",
+                "zone": "table_caption_subject",
                 "is_primary": True,
-                "text": primary_subject_text,
+                "text": caption_subject_text,
+                "supporting_span": caption_subject_text[:280],
                 "caption_title_text": cap_title,
-                "tokens": sorted(_norm_tokens(primary_subject_text)),
+                "tokens": sorted(_norm_tokens(caption_subject_text)),
                 "caption_title_tokens": sorted(_norm_tokens(cap_title)),
             }
         )
-        # Primary tuple 2..N: Each individual body row combined with caption_title + inherited headers
-        for row in tz.get("body_rows", []):
-            combined_row = " ".join(x for x in (cap_title, row.get("group_header", ""), row.get("row_text", "")) if x).strip()
+        # Primary tuples 2..C: Individual column headers bound to table caption (no cross-column mixing!)
+        for c_idx, col_h in enumerate(col_headers):
+            if not col_h:
+                continue
+            col_text = " ".join(x for x in (cap_title, cap_body, col_h) if x).strip()
             tuples.append(
                 {
-                    "zone": f"table_row_{row['row_index']}",
+                    "zone": f"table_col_header_{c_idx}",
                     "is_primary": True,
-                    "text": combined_row,
+                    "text": col_text,
+                    "supporting_span": f"{cap_title} :: {col_h}"[:280],
                     "caption_title_text": cap_title,
-                    "tokens": sorted(_norm_tokens(combined_row)),
+                    "tokens": sorted(_norm_tokens(col_text)),
                     "caption_title_tokens": sorted(_norm_tokens(cap_title)),
                 }
             )
+        # Primary tuples (per-cell): Each body cell bound strictly to ITS OWN column header + row label + group header + caption!
+        for row in tz.get("body_rows", []):
+            r_idx = row["row_index"]
+            grp = row.get("group_header", "")
+            r_lbl = row.get("row_label", "")
+            cells = row.get("cells") or []
+            if cells:
+                for c_idx, pc in enumerate(cells):
+                    val = pc.get("value", "")
+                    col_h = pc.get("header", "")
+                    if not val and not col_h:
+                        continue
+                    cell_text = " ".join(x for x in (cap_title, grp, r_lbl, col_h, val) if x).strip()
+                    tuples.append(
+                        {
+                            "zone": f"table_row_{r_idx}_col_{c_idx}",
+                            "is_primary": True,
+                            "text": cell_text,
+                            "supporting_span": f"{r_lbl} | {col_h}: {val}"[:280],
+                            "caption_title_text": cap_title,
+                            "tokens": sorted(_norm_tokens(cell_text)),
+                            "caption_title_tokens": sorted(_norm_tokens(cap_title)),
+                        }
+                    )
+            else:
+                # Fallback if row has no parsed cells list
+                comb = " ".join(x for x in (cap_title, grp, row.get("row_text", "")) if x).strip()
+                tuples.append(
+                    {
+                        "zone": f"table_row_{r_idx}",
+                        "is_primary": True,
+                        "text": comb,
+                        "supporting_span": comb[:280],
+                        "caption_title_text": cap_title,
+                        "tokens": sorted(_norm_tokens(comb)),
+                        "caption_title_tokens": sorted(_norm_tokens(cap_title)),
+                    }
+                )
         # Footnote tuple: explicitly marked is_primary=False!
         foot = tz.get("table_foot", "")
         if foot:
@@ -758,6 +970,7 @@ def extract_candidate_role_tuples(unit: dict) -> list[dict]:
                     "zone": "table_foot",
                     "is_primary": False,
                     "text": foot,
+                    "supporting_span": foot[:280],
                     "caption_title_text": "",
                     "tokens": sorted(_norm_tokens(foot)),
                     "caption_title_tokens": [],
@@ -771,6 +984,7 @@ def extract_candidate_role_tuples(unit: dict) -> list[dict]:
                     "zone": f"sentence_{s_idx}",
                     "is_primary": True,
                     "text": comb,
+                    "supporting_span": sent[:280],
                     "caption_title_text": sec,
                     "tokens": sorted(_norm_tokens(comb)),
                     "caption_title_tokens": sorted(_norm_tokens(sec)),
@@ -822,9 +1036,14 @@ def evaluate_h_rel_apriori(query_contract: dict, candidate_tuples: list[dict]) -
                     all_slots_matched = False
                     break
         if all_slots_matched:
-            return {"pred": 1, "matched_zone": tup["zone"], "reason": "matched_primary_tuple"}
+            return {
+                "pred": 1,
+                "matched_zone": tup["zone"],
+                "supporting_span": tup.get("supporting_span", tup["text"][:200]),
+                "reason": "matched_primary_tuple",
+            }
 
-    return {"pred": 0, "matched_zone": None, "reason": "no_single_primary_tuple_binds_all_slots"}
+    return {"pred": 0, "matched_zone": None, "supporting_span": "", "reason": "no_single_primary_tuple_binds_all_slots"}
 
 
 # ---------------------------------------------------------------------------
@@ -926,18 +1145,84 @@ def run_pmc04_regression_test() -> None:
     assert preds[utility_tables[0]]["pred"] == 0, f"Expected pred=0 on {utility_tables[0]}: {preds}"
     assert sum(p["pred"] for p in preds.values()) == 1, f"Expected unique match, got {preds}"
 
-    # Verify strict leak detector catches Fig. 2, Table S1, and <xref>
-    for bad in ("See Fig. 2 for details", "As shown in Table S1", "Check <xref rid='t1'>1</xref>"):
+    # Verify strict leak detector catches ALL Astra pointer leak probes (incl. Supplemental Material 2, Fig.2, Table II, S1 Table, Supplementary file1)
+    for bad in (
+        "See Fig. 2 for details",
+        "Check Fig.2 immediately",
+        "Refer to Table II in the paper",
+        "Listed in S1 Table and Table S1",
+        "Available in Supplemental Material 2",
+        "Download Supplementary file1 (PDF 479 KB) and Table1",
+        "Check <xref rid='t1'>1</xref>",
+    ):
         try:
             assert_zero_stream_leaks({"probe": bad}, "self-test")
             raise AssertionError(f"Leak detector failed to catch {bad!r}")
         except AssertionError as exc:
             assert "ZERO_LEAK_VIOLATION" in str(exc)
+        # Also verify mask_text eliminates every single one cleanly!
+        masked_bad = mask_text(bad)
+        if "<xref" not in bad:
+            assert_zero_stream_leaks({"masked_probe": masked_bad}, "self-test-postmask")
 
-    # Verify clinical doses/timepoints survive masking cleanly
-    clin = mask_text("Patients received 50 mg daily for 12 weeks (Table 2; Fig. 1A; p = 0.004, Arm A n = 120).")
-    assert "50 mg" in clin and "12 weeks" in clin and "Arm A" in clin and "0.004" in clin
+    # Verify clinical doses/timepoints/phases/cross-sectional survive masking cleanly
+    clin = mask_text("In a cross-sectional study, Phase II Stage III patients received 50 mg daily for 12 weeks (Table 2; Fig.2; Table II; S1 Table; Supplemental Material 2; Supplementary file1; p = 0.004, Arm A n = 120).")
+    assert "cross-sectional" in clin and "50 mg" in clin and "12 weeks" in clin and "Arm A" in clin and "0.004" in clin and "Phase II" in clin and "Stage III" in clin
     assert_zero_stream_leaks({"clinical_ok": clin}, "self-test")
+
+    # Verify Astra's cross-column role-binding counterexample:
+    # Query asks for placebo adverse events at 12 weeks; table has 'placebo at 24 weeks' and 'treated at 12 weeks' -> MUST be 0!
+    q_cross = parse_query_role_contract("Which table reports placebo adverse events at 12 weeks?")
+    fake_cross_table = {
+        "uid": "T999",
+        "kind": "table",
+        "masked_section": "Results",
+        "table_zones": {
+            "caption_title": "Adverse events by study group",
+            "caption_body": "",
+            "header_rows": [["Event", "Placebo at 24 weeks", "Treated at 12 weeks"]],
+            "column_header_paths": ["Event", "Placebo at 24 weeks", "Treated at 12 weeks"],
+            "body_rows": [
+                {
+                    "row_index": 0,
+                    "group_header": "",
+                    "row_label": "Headache",
+                    "cells": [
+                        {"col_index": 0, "header": "Event", "value": "Headache"},
+                        {"col_index": 1, "header": "Placebo at 24 weeks", "value": "5 (4.2%)"},
+                        {"col_index": 2, "header": "Treated at 12 weeks", "value": "3 (2.5%)"},
+                    ],
+                    "row_text": "Event: Headache | Placebo at 24 weeks: 5 (4.2%) | Treated at 12 weeks: 3 (2.5%)",
+                }
+            ],
+            "table_foot": "",
+        },
+    }
+    res_cross_neg = evaluate_h_rel_apriori(q_cross, extract_candidate_role_tuples(fake_cross_table))
+    assert res_cross_neg["pred"] == 0, f"Cross-column role misbinding leaked! {res_cross_neg}"
+    # Now match column cleanly ('Placebo at 12 weeks') -> MUST be 1!
+    fake_cross_table["table_zones"]["column_header_paths"][1] = "Placebo at 12 weeks"
+    fake_cross_table["table_zones"]["body_rows"][0]["cells"][1]["header"] = "Placebo at 12 weeks"
+    res_cross_pos = evaluate_h_rel_apriori(q_cross, extract_candidate_role_tuples(fake_cross_table))
+    assert res_cross_pos["pred"] == 1, f"True cell-header binding failed! {res_cross_pos}"
+
+    # Verify Astra's identical-distractor decidability probe on PMC11356300 (if D50 XML is present)
+    pmc11356300_xml = pathlib.Path("/Users/yurui/Desktop/phd-compositional-evidence/wing2-pmc/dev50/raw_xml/PMC11356300.xml")
+    if pmc11356300_xml.exists():
+        import copy
+        p_real = parse_pmc_xml_bytes("PMC11356300", pmc11356300_xml.read_bytes())
+        sel_real = select_first_recoverable_results_anchor(p_real)
+        assert sel_real["status"] == "decidable"
+        tgt_uid = sel_real["target_uids"][0]
+        p_dup = copy.deepcopy(p_real)
+        tgt_copy = copy.deepcopy(next(u for u in p_dup["units"] if u["uid"] == tgt_uid))
+        tgt_copy["uid"] = "T999"
+        p_dup["units"].append(tgt_copy)
+        sel_dup = select_first_recoverable_results_anchor(p_dup)
+        assert sel_dup["selected_anchor_uid"] != sel_real["selected_anchor_uid"], (
+            f"Identical distractor was NOT flagged ambiguous: {sel_dup}"
+        )
+        assert any(r["reason"] == "ambiguous_indistinguishable_distractor_U_mask" for r in sel_dup["rejected_candidates"])
 
     # Also verify contrast-free PMC-04 query (NO "as distinct from..." clause!) STILL uniquely selects T025
     # and rejects T027 because T027 only mentions "video quality" inside table_foot (is_primary=False)!
@@ -948,7 +1233,7 @@ def run_pmc04_regression_test() -> None:
     assert preds_nc[utility_tables[0]]["pred"] == 0, f"Contrast-free PMC-04 leaked footnote on T027: {preds_nc}"
     assert sum(p["pred"] for p in preds_nc.values()) == 1, f"Contrast-free PMC-04 not unique: {preds_nc}"
 
-    print("=== PMC-04 A-PRIORI h_Rel (WITH & WITHOUT CONTRAST) & FULL-STREAM ZERO-LEAK REGRESSION PASSED ===")
+    print("=== PMC-04 + CROSS-COLUMN h_Rel + IDENTICAL-DISTRACTOR + FULL-STREAM ZERO-LEAK REGRESSION PASSED ===")
     print("  Query contract:", json.dumps(q_contract, ensure_ascii=False))
     for uid, p in preds.items():
         print(f"  {uid}: pred={p['pred']} ({p['reason']}) | title={p['caption_title']!r}")

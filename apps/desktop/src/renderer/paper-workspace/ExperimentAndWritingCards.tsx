@@ -61,6 +61,7 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 const SUPPORTED_TEMPLATES = new Set([
   'hf-ag-news-lora@v1',
   'hf-jobs-roundtrip-diagnostic@v1',
+  'wing2-pmc-gate1ab@v1',
 ]);
 
 const PI_CONFIRMATION_SCOPE_OPTIONS: Array<{
@@ -97,6 +98,19 @@ const DEFAULT_PREP_INTENT_TEMPLATE: Record<string, string> = {
       resources: {
         execution_flavor: 'cpu-basic',
         timeout_seconds: 900,
+      },
+    },
+    null,
+    2,
+  ),
+  'wing2-pmc-gate1ab@v1': JSON.stringify(
+    {
+      template_id: 'wing2-pmc-gate1ab@v1',
+      execution_intent: 'prepare_only',
+      branch_key: 'wing2-pmc-gate1ab-v2',
+      resources: {
+        execution_flavor: 'local-mps',
+        timeout_seconds: 7200,
       },
     },
     null,
@@ -427,7 +441,7 @@ export function ExperimentAndWritingCards({
     }
     const templateId = typeof rawIntent.template_id === 'string' ? rawIntent.template_id : '';
     if (!SUPPORTED_TEMPLATES.has(templateId)) {
-      setError('当前实验设计暂不支持自动准备模板（仅支持 hf-ag-news-lora@v1 与 hf-jobs-roundtrip-diagnostic@v1）。');
+      setError('当前实验设计暂不支持自动准备模板（仅支持 hf-ag-news-lora@v1、hf-jobs-roundtrip-diagnostic@v1 与 wing2-pmc-gate1ab@v1）。');
       return;
     }
 
@@ -1081,6 +1095,9 @@ export function ExperimentAndWritingCards({
                         <option value="hf-ag-news-lora@v1">hf-ag-news-lora@v1（AG News LoRA 对照）</option>
                         <option value="hf-jobs-roundtrip-diagnostic@v1">
                           hf-jobs-roundtrip-diagnostic@v1（最小联通诊断）
+                        </option>
+                        <option value="wing2-pmc-gate1ab@v1">
+                          wing2-pmc-gate1ab@v1（PMC Gate 1A/1B 本地三臂配对对照）
                         </option>
                       </select>
                     </div>
