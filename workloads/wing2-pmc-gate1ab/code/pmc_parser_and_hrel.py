@@ -27,6 +27,7 @@ import hashlib
 import json
 import pathlib
 import re
+import unicodedata
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 
@@ -350,8 +351,32 @@ METHODS_TITLE_RE = re.compile(
 DISCUSS_OR_RESULT_TITLE_RE = re.compile(r"\b(results?|findings?|discussion|conclusions?|acknowledg|funding|references)\b", re.I)
 
 
+def _select_main_article(root: ET.Element) -> ET.Element:
+    """Select the single primary <article> element (never descending into <sub-article> or <response>)."""
+    if _local_tag(root) == "article":
+        return root
+    for child in root:
+        if _local_tag(child) == "article":
+            return child
+    found = root.find(".//article")
+    return found if found is not None else root
+
+
+def _find_direct_child(parent: ET.Element | None, local_name: str) -> ET.Element | None:
+    if parent is None:
+        return None
+    for ch in parent:
+        if _local_tag(ch) == local_name:
+            return ch
+    return None
+
+
 def extract_license_info(root: ET.Element) -> dict:
-    lic = root.find(".//permissions//license")
+    article = _select_main_article(root)
+    front = _find_direct_child(article, "front")
+    ameta = _find_direct_child(front, "article-meta")
+    perms = _find_direct_child(ameta, "permissions")
+    lic = perms.find(".//license") if perms is not None else None
     lic_type = (lic.attrib.get("license-type") or "").strip() if lic is not None else ""
     lic_href = ""
     if lic is not None:
@@ -367,17 +392,25 @@ def extract_license_info(root: ET.Element) -> dict:
         lic_text = re.sub(r"\s+", " ", "".join(lic.itertext())).strip()
     else:
         lic_text = ""
-    # Normalize ALL Unicode hyphens/dashes/minus signs to ASCII '-' before license classification (P1-9)!
-    combined = re.sub(r"[\u2010-\u2015\u2212\ufe58\ufe63\uff0d]", "-", f"{lic_type} {lic_href} {lic_text}".lower())
-    has_cc_by = bool(
-        "creativecommons.org/licenses/by/" in combined
-        or re.search(r"\bcc[\s\-]*by\b", combined, re.I)
-    )
+    # Strip ALL Unicode format/invisible chars (category Cf, incl. U+00AD soft hyphen, ZWSP, BOM)
+    # and normalize ALL Unicode dashes/hyphens/minus signs (category Pd + U+2212) to ASCII '-'!
+    raw_combined = f"{lic_type} {lic_href} {lic_text}".lower()
+    cleaned_chars: list[str] = []
+    for ch in raw_combined:
+        cat = unicodedata.category(ch)
+        if cat == "Cf":
+            continue
+        if cat == "Pd" or ch == "\u2212":
+            cleaned_chars.append("-")
+        else:
+            cleaned_chars.append(ch)
+    combined = re.sub(r"\s+", " ", "".join(cleaned_chars)).strip()
+
     has_restrictive_clause = bool(
         re.search(
             r"(?:creativecommons\.org/licenses/by-(?:nc|nd|sa))"
-            r"|\bcc[\s\-]*by[\s\-/]+(?:nc|nd|sa)\b"
-            r"|\bby[\s\-/]+(?:nc|nd|sa)\b"
+            r"|\bcc[\s\-]*by[\s\-/]*(?:nc|nd|sa)\b"
+            r"|\bby[\s\-/]*(?:nc|nd|sa)\b"
             r"|\bnon[\s\-]?commercial\b"
             r"|\bno[\s\-]?deriv\w*\b"
             r"|\bshare[\s\-]?alike\b",
@@ -385,7 +418,17 @@ def extract_license_info(root: ET.Element) -> dict:
             re.I,
         )
     )
-    is_cc_by = has_cc_by and not has_restrictive_clause
+    # Require unambiguous positive CC-BY match with no unknown hyphenated code suffix (e.g. cc-by-xx)
+    has_unambiguous_cc_by = bool(
+        re.search(r"creativecommons\.org/licenses/by/(?:\d+\.\d+/)?(?:\s|$|[^\w\-])", combined, re.I)
+        or re.search(
+            r"\bcc[\s\-]*by(?:[\s\-]+(?:2\.0|3\.0|4\.0))?(?=$|[\s,\.;\)\]]|\s+(?:international|license|unported|attribution|open))",
+            combined,
+            re.I,
+        )
+    )
+    has_unknown_by_suffix = bool(re.search(r"\bcc[\s\-]*by-[a-z]{2,}\b", combined, re.I))
+    is_cc_by = has_unambiguous_cc_by and not has_restrictive_clause and not has_unknown_by_suffix
     return {
         "license_type": lic_type,
         "license_href": lic_href,
@@ -395,11 +438,19 @@ def extract_license_info(root: ET.Element) -> dict:
 
 
 def extract_jats_pmcid(root: ET.Element) -> str | None:
-    """Extract normalized PMCID declared inside JATS <article-meta>/<article-id> (P1-8)."""
-    for aid in root.findall(".//article-meta//article-id"):
-        ptype = (aid.attrib.get("pub-id-type") or "").strip().lower()
+    """Extract normalized PMCID STRICTLY from the main <article>/<front>/<article-meta>/<article-id>
+    (NEVER descending into nested <sub-article> or <response> blocks, closing Round-4 P1-8)."""
+    article = _select_main_article(root)
+    front = _find_direct_child(article, "front")
+    ameta = _find_direct_child(front, "article-meta")
+    if ameta is None:
+        return None
+    for ch in ameta:
+        if _local_tag(ch) != "article-id":
+            continue
+        ptype = (ch.attrib.get("pub-id-type") or "").strip().lower()
         if ptype in ("pmc", "pmcid", "pmc-uid"):
-            raw = re.sub(r"\s+", "", "".join(aid.itertext())).upper()
+            raw = re.sub(r"\s+", "", "".join(ch.itertext())).upper()
             if not raw:
                 continue
             raw = raw.split(".", 1)[0]
@@ -412,18 +463,22 @@ def extract_jats_pmcid(root: ET.Element) -> str | None:
 
 def parse_pmc_xml_bytes(pmcid: str, xml_bytes: bytes, *, require_matching_jats_pmcid: bool = True) -> dict:
     """Parse JATS XML into structured, masked units with full-stream zero-leakage verification
-    and JATS <article-id> identity verification (P1-8)."""
+    and main-article JATS <article-id> identity verification (Round-4 P1-8)."""
     root = ET.fromstring(xml_bytes)
-    xml_declared_pmcid = extract_jats_pmcid(root)
+    article = _select_main_article(root)
+    front = _find_direct_child(article, "front")
+    ameta = _find_direct_child(front, "article-meta")
+    xml_declared_pmcid = extract_jats_pmcid(article)
     norm_expected = pmcid.strip().upper()
     if require_matching_jats_pmcid and xml_declared_pmcid is not None and xml_declared_pmcid != norm_expected:
         raise ValueError(
             f"JATS_PMCID_MISMATCH: requested={norm_expected}, xml_declared={xml_declared_pmcid}"
         )
-    title_el = root.find(".//article-title")
+    title_grp = _find_direct_child(ameta, "title-group")
+    title_el = _find_direct_child(title_grp, "article-title") if title_grp is not None else (ameta.find(".//article-title") if ameta is not None else None)
     raw_title = re.sub(r"\s+", " ", "".join(title_el.itertext()).replace("\xa0", " ")).strip() if title_el is not None else pmcid
     masked_title = mask_text(raw_title)
-    license_info = extract_license_info(root)
+    license_info = extract_license_info(article)
 
     units: list[dict] = []
     id_to_uid: dict[str, str] = {}
@@ -469,8 +524,8 @@ def parse_pmc_xml_bytes(pmcid: str, xml_bytes: bytes, *, require_matching_jats_p
             unit["sentences"] = split_sentences(masked)
         units.append(unit)
 
-    # Abstract
-    abs_el = root.find(".//abstract")
+    # Abstract (strictly from the selected main <article>/<front>/<article-meta>)
+    abs_el = _find_direct_child(ameta, "abstract")
     if abs_el is not None:
         raw, masked, xrefs = extract_xml_text_with_masked_xref(abs_el, skip_tags={"table-wrap", "fig"})
         if len(raw) >= 30:
@@ -493,7 +548,7 @@ def parse_pmc_xml_bytes(pmcid: str, xml_bytes: bytes, *, require_matching_jats_p
                 }
             )
 
-    body = root.find(".//body")
+    body = _find_direct_child(article, "body")
     has_body = body is not None
     has_results_section = False
     has_methods_section = False
@@ -590,13 +645,21 @@ def parse_pmc_xml_bytes(pmcid: str, xml_bytes: bytes, *, require_matching_jats_p
 
     if body is not None:
         walk_sec(body, [], False, False, 0)
-    # Also parse floats placed in <floats-group> or <back>/<app-group>
-    for container_tag in ("floats-group", "app-group"):
-        for c_el in root.findall(f".//{container_tag}"):
-            for tw in c_el.findall(".//table-wrap"):
-                add_float(tw, [container_tag], False, "table", "T")
-            for fg in c_el.findall(".//fig"):
-                add_float(fg, [container_tag], False, "figure", "F")
+    # Also parse floats placed in main article's <floats-group> or <back>/<app-group> (never <sub-article>)
+    floats_grp = _find_direct_child(article, "floats-group")
+    if floats_grp is not None:
+        for tw in floats_grp.findall(".//table-wrap"):
+            add_float(tw, ["floats-group"], False, "table", "T")
+        for fg in floats_grp.findall(".//fig"):
+            add_float(fg, ["floats-group"], False, "figure", "F")
+    back_el = _find_direct_child(article, "back")
+    if back_el is not None:
+        for app_el in back_el:
+            if _local_tag(app_el) == "app-group":
+                for tw in app_el.findall(".//table-wrap"):
+                    add_float(tw, ["app-group"], False, "table", "T")
+                for fg in app_el.findall(".//fig"):
+                    add_float(fg, ["app-group"], False, "figure", "F")
 
     # Resolve internal cross-reference edges
     unit_by_uid = {u["uid"]: u for u in units}
@@ -678,6 +741,19 @@ def _preserve_clinical_operators(text: str) -> str:
     s = s.replace("<=", " op_le ").replace(">=", " op_ge ")
     s = s.replace("<", " op_lt ").replace(">", " op_gt ")
     return s
+
+
+def _extract_clinical_cutoffs(text: str) -> set[tuple[str, str]]:
+    """Extract (operator, numeric_cutoff) pairs (e.g. ('op_lt', '65') vs ('op_gt', '65')) so long captions
+    differing only in opposite clinical cutoffs are NEVER collapsed as cosmetic near-duplicates."""
+    norm = _preserve_clinical_operators(text)
+    return set(re.findall(r"\b(op_(?:lt|gt|le|ge))\s*(\d+(?:\.\d+)?)\b", norm))
+
+
+def _has_distinct_clinical_cutoffs(cap_a: str, cap_b: str) -> bool:
+    cuts_a = _extract_clinical_cutoffs(cap_a)
+    cuts_b = _extract_clinical_cutoffs(cap_b)
+    return bool(cuts_a or cuts_b) and cuts_a != cuts_b
 
 
 def content_tokens(masked_text: str) -> list[str]:
@@ -787,8 +863,12 @@ def select_first_recoverable_results_anchor(parsed: dict) -> dict:
                     continue
                 d_toks = table_toks_map[d]
                 jacc = len(t_toks & d_toks) / max(1, len(t_toks | d_toks))
-                t_cap = _norm_alnum_sig((unit_by_uid[t].get("table_zones") or {}).get("caption_title", ""))
-                d_cap = _norm_alnum_sig((unit_by_uid[d].get("table_zones") or {}).get("caption_title", ""))
+                t_cap_raw = (unit_by_uid[t].get("table_zones") or {}).get("caption_title", "")
+                d_cap_raw = (unit_by_uid[d].get("table_zones") or {}).get("caption_title", "")
+                if _has_distinct_clinical_cutoffs(t_cap_raw, d_cap_raw):
+                    continue
+                t_cap = _norm_alnum_sig(t_cap_raw)
+                d_cap = _norm_alnum_sig(d_cap_raw)
                 t_cap_toks = set(t_cap.split())
                 d_cap_toks = set(d_cap.split())
                 cap_jacc = (
@@ -898,7 +978,11 @@ def collect_all_recoverable_results_anchors(parsed: dict) -> list[dict]:
                     break
                 d_toks = table_toks_map[d]
                 jacc = len(t_toks & d_toks) / max(1, len(t_toks | d_toks))
-                d_cap = _norm_alnum_sig((unit_by_uid[d].get("table_zones") or {}).get("caption_title", ""))
+                t_cap_raw = (unit_by_uid[t].get("table_zones") or {}).get("caption_title", "")
+                d_cap_raw = (unit_by_uid[d].get("table_zones") or {}).get("caption_title", "")
+                if _has_distinct_clinical_cutoffs(t_cap_raw, d_cap_raw):
+                    continue
+                d_cap = _norm_alnum_sig(d_cap_raw)
                 t_cap_toks = set(t_cap.split())
                 d_cap_toks = set(d_cap.split())
                 cap_jacc = (
@@ -1404,6 +1488,8 @@ def run_pmc04_regression_test() -> None:
         "Distributed under CC BY SA 4.0.",
         "Licensed under CC BY\u2011NC\u2011ND 4.0.",
         "Licensed under CC BY\u2013NC 4.0.",
+        "Licensed under CC BY\u00ad-NC 4.0.",
+        "Licensed under CC BY\u200b-ND 4.0.",
         "Creative Commons Attribution Non-Commercial 4.0 License.",
         "Creative Commons Attribution-NoDerivatives 4.0.",
     ):
@@ -1426,6 +1512,14 @@ def run_pmc04_regression_test() -> None:
         raise AssertionError("JATS_PMCID_MISMATCH failed to raise!")
     except ValueError as exc:
         assert "JATS_PMCID_MISMATCH" in str(exc)
+    # Verify nested <sub-article> PMCID is NEVER mistaken for the main article's PMCID (Round-4 P1-8)
+    sub_art_xml = (
+        b'<article><front><article-meta><title-group><article-title>Main Without ID</article-title></title-group>'
+        b'<permissions><license><license-p>CC BY 4.0</license-p></license></permissions></article-meta></front>'
+        b'<body><sec><title>Results</title><p>Main body.</p></sec></body>'
+        b'<sub-article><front-stub><article-id pub-id-type="pmc">9999999</article-id></front-stub></sub-article></article>'
+    )
+    assert parse_pmc_xml_bytes("PMC9999999", sub_art_xml)["xml_declared_pmcid"] is None, "Nested sub-article PMCID leaked!"
 
     # Verify missing table cell occupancy (P2-2): Headache only under Treated; Placebo at 12 weeks only on Nausea row -> pred=0!
     missing_cell_xml = b"""<article><front><article-meta><title-group><article-title>Occ</article-title></title-group>
@@ -1460,15 +1554,15 @@ def run_pmc04_regression_test() -> None:
     last_row_cells = {c["header"]: c["value"] for c in t_rs33["table_zones"]["body_rows"][-1]["cells"]}
     assert last_row_cells == {"Arm": "Placebo", "Metric": "Row32"}, f"rowspan=33 shifted column 33: {last_row_cells}"
 
-    # Verify clinical comparison operators (<65 vs >65) are preserved in ambiguity signatures (P2-1)!
+    # Verify clinical comparison operators (<65 vs >65) stay distinct even on long captions with identical bodies (Round-4 P2-4)!
     op_xml = b"""<article><front><article-meta><title-group><article-title>Age Ops</article-title></title-group>
     <permissions><license><license-p>CC BY 4.0</license-p></license></permissions></article-meta></front>
     <body><sec><title>Results</title>
     <p>Adverse events stratified for participants with age &lt;65 years are reported in <xref ref-type="table" rid="t1">Table 1</xref>.</p>
-    <table-wrap id="t1"><label>Table 1</label><caption><title>Adverse events by age &lt;65</title></caption>
-    <table><thead><tr><th>Event</th><th>Count</th></tr></thead><tbody><tr><td>Headache</td><td>5</td></tr></tbody></table></table-wrap>
-    <table-wrap id="t2"><label>Table 2</label><caption><title>Adverse events by age &gt;65</title></caption>
-    <table><thead><tr><th>Event</th><th>Count</th></tr></thead><tbody><tr><td>Headache</td><td>5</td></tr></tbody></table></table-wrap>
+    <table-wrap id="t1"><label>Table 1</label><caption><title>Summary of treatment-emergent adverse events across all enrolled clinical trial participants stratified by subgroup age &lt;65 years during follow-up</title></caption>
+    <table><thead><tr><th>Event</th><th>Count</th></tr></thead><tbody><tr><td>Headache</td><td>5</td></tr><tr><td>Nausea</td><td>3</td></tr><tr><td>Fatigue</td><td>2</td></tr></tbody></table></table-wrap>
+    <table-wrap id="t2"><label>Table 2</label><caption><title>Summary of treatment-emergent adverse events across all enrolled clinical trial participants stratified by subgroup age &gt;65 years during follow-up</title></caption>
+    <table><thead><tr><th>Event</th><th>Count</th></tr></thead><tbody><tr><td>Headache</td><td>5</td></tr><tr><td>Nausea</td><td>3</td></tr><tr><td>Fatigue</td><td>2</td></tr></tbody></table></table-wrap>
     </sec></body></article>"""
     p_op = parse_pmc_xml_bytes("PMC_OPS", op_xml)
     sel_op = select_first_recoverable_results_anchor(p_op)

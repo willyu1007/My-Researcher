@@ -191,24 +191,23 @@ def validate_locked_corpus(
 
     sorted_ids_sha = hashlib.sha256(json.dumps(sorted(paper_ids)).encode("utf-8")).hexdigest()
 
-    # Reconcile against independently signed registry entry OR explicit external signed manifest file!
-    if cohort_name in LOCKED_COHORT_REGISTRY:
-        reg = LOCKED_COHORT_REGISTRY[cohort_name]
-        if fixed_n != reg["fixed_cohort_size"]:
-            raise ValueError(
-                f"Locked cohort '{cohort_name}' size mismatch: corpus={fixed_n} != signed={reg['fixed_cohort_size']}"
-            )
-        if declared_manifest_sha != reg["manifest_sha256"]:
-            raise ValueError(
-                f"Locked cohort '{cohort_name}' manifest digest mismatch: corpus={declared_manifest_sha} != signed={reg['manifest_sha256']}"
-            )
-        if sorted_ids_sha != reg["sorted_pmcids_sha256"]:
-            raise ValueError(
-                f"Locked cohort '{cohort_name}' PMCID set digest mismatch: corpus={sorted_ids_sha} != signed={reg['sorted_pmcids_sha256']}"
-            )
-    elif locked_manifest_path is None:
+    # Reconcile strictly against independently signed LOCKED_COHORT_REGISTRY (Round-4 P1-7: reject any unregistered/case-mismatched cohort!)
+    if cohort_name not in LOCKED_COHORT_REGISTRY:
         raise ValueError(
-            f"Unregistered cohort_name={cohort_name!r} requires explicit --locked-manifest file for signed reconciliation"
+            f"Unregistered cohort_name={cohort_name!r}; only independently signed cohorts {sorted(LOCKED_COHORT_REGISTRY)} are accepted"
+        )
+    reg = LOCKED_COHORT_REGISTRY[cohort_name]
+    if fixed_n != reg["fixed_cohort_size"]:
+        raise ValueError(
+            f"Locked cohort '{cohort_name}' size mismatch: corpus={fixed_n} != signed={reg['fixed_cohort_size']}"
+        )
+    if declared_manifest_sha != reg["manifest_sha256"]:
+        raise ValueError(
+            f"Locked cohort '{cohort_name}' manifest digest mismatch: corpus={declared_manifest_sha} != signed={reg['manifest_sha256']}"
+        )
+    if sorted_ids_sha != reg["sorted_pmcids_sha256"]:
+        raise ValueError(
+            f"Locked cohort '{cohort_name}' PMCID set digest mismatch: corpus={sorted_ids_sha} != signed={reg['sorted_pmcids_sha256']}"
         )
 
     if locked_manifest_path is not None:
@@ -797,12 +796,49 @@ def _check_baseline_vs_outcome_contradiction(
                 return "unit_of_analysis_contradiction_episodes_vs_grade_rate"
 
     # 2b. Clinical outcome-domain contradiction: query asks explicitly for mental-health outcomes
-    # while candidate table's caption, headers, and row labels report zero mental-health measures
-    # (e.g., a companion family-functioning mediator table without mental-health endpoints).
-    if MENTAL_HEALTH_Q_RE.search(q0) and not re.search(r"\bfamily\s+(?:functioning|cohesion|communication)\b", q0, re.I):
+    # (NOT merely defining a patient population such as "in patients with depression", Round-4 P2-3!)
+    # while candidate table's full caption, headers, and row labels report zero mental-health measures.
+    q0_without_pop_diagnosis = re.sub(
+        r"\b(?:patients?|participants?|individuals?|adults?|children|adolescents?|people|subjects?|women|men)\s+with\s+"
+        r"(?:[a-z0-9\-]+\s+){0,3}(?:mental\s+health(?:\s+(?:disorders?|conditions?|issues?))?|"
+        r"depress(?:ion|ive(?:\s+disorders?)?)|anxiety(?:\s+disorders?)?|ptsd|psychiatr\w*\s+disorders?)\b",
+        " [POPULATION] ",
+        q0,
+        flags=re.I,
+    )
+    if MENTAL_HEALTH_Q_RE.search(q0_without_pop_diagnosis) and not re.search(
+        r"\bfamily\s+(?:functioning|cohesion|communication)\b", q0, re.I
+    ):
         for full_lbl in label_texts:
             if not MENTAL_HEALTH_TABLE_RE.search(full_lbl):
                 return "endpoint_domain_contradiction_mental_health_absent"
+
+    # 2c. Treatment-arm coverage contradiction (Round-4 P1-1): intervention/treatment query cannot be
+    # satisfied by a placebo-only or control-only table (e.g. PMC11356300 T044 vs T045/T046).
+    if not re.search(r"\b(?:placebo|control)\s+(?:group|arm)\s+only\b", q0, re.I):
+        for cap, full_lbl in zip(gold_caps, label_texts):
+            if re.search(r"\bin\s+the\s+(?:placebo|control)\s+(?:group|arm)\b", cap, re.I) and not re.search(
+                r"\b(?:treatment|intervention|active|experimental|versus|vs\.?|between|compar(?:ed|ing|ison))\b",
+                full_lbl,
+                re.I,
+            ):
+                return "arm_coverage_contradiction_placebo_or_control_only"
+
+    # 2d. Conjoined safety endpoint coverage (Round-4 P1-1): query explicitly asks one table to report
+    # BOTH another endpoint AND safety/adverse-events (e.g. PMC12647317 "pharmacokinetic and safety data"),
+    # while the candidate table lacks ANY safety/adverse-event/tolerability/toxicity measure.
+    if re.search(
+        r"\band\s+(?:safety(?:\s+(?:data|profile|outcomes?|events?))?|adverse\s+events?|tolerability|toxicity)\b",
+        q0,
+        re.I,
+    ):
+        for full_lbl in label_texts:
+            if not re.search(
+                r"\b(?:safety|adverse|teae|sae|tolerab\w*|toxicit\w*|side\s+effects?|complications?|harms?|bleeding|mortality|death)\b",
+                full_lbl,
+                re.I,
+            ):
+                return "endpoint_coverage_incomplete_missing_safety"
 
     # 3. Baseline-demographics vs statistical-test / efficacy-outcome contradiction
     q_is_baseline = authored_frame == "baseline_characteristics" or bool(BASELINE_FRAME_RE.search(q0))
@@ -991,16 +1027,18 @@ def author_and_verify_blinded_q0(
                 tu = umap[tid]
                 tz = tu.get("table_zones") or {}
                 cap_full = " ".join(p for p in [tz.get("caption_title", ""), tz.get("caption_body", "")] if p).strip()
-                hdr_str = " | ".join((tz.get("column_header_paths") or [])[:12])
-                row_lbls = " | ".join(r.get("row_label", "") for r in (tz.get("body_rows") or [])[:20] if r.get("row_label"))
+                # Round-4 P2-2: deterministic evidence-of-absence checks inspect ALL headers and ALL row labels (no truncation!).
+                all_hdr_str = " | ".join(tz.get("column_header_paths") or [])
+                all_row_lbls = " | ".join(r.get("row_label", "") for r in (tz.get("body_rows") or []) if r.get("row_label"))
+                hdr_prompt_str = " | ".join((tz.get("column_header_paths") or [])[:12])
                 gold_caps.append(cap_full or tu["masked_text"][:180])
-                gold_full_labels.append(" ".join(x for x in (cap_full, hdr_str, row_lbls) if x))
+                gold_full_labels.append(" ".join(x for x in (cap_full, all_hdr_str, all_row_lbls) if x))
                 gold_primary_stems |= _stem_set(_salient_tokens(render_table_primary_text_for_gate1a(tu)))
                 gold_target_summaries.append(
                     {
                         "uid": tid,
                         "caption": cap_full[:260],
-                        "headers": hdr_str[:220],
+                        "headers": hdr_prompt_str[:220],
                     }
                 )
 
@@ -1075,10 +1113,12 @@ def author_and_verify_blinded_q0(
             if isinstance(raw_pta, list):
                 for entry in raw_pta:
                     if isinstance(entry, dict) and isinstance(entry.get("uid"), str):
-                        ep_ok = bool(entry.get("endpoint_and_unit_aligned", entry.get("aligned", False)))
+                        # Round-4 P2-1: Require explicit literal JSON Boolean `True` (reject omitted or string "false")!
+                        aligned_ok = entry.get("aligned") is True
+                        ep_ok = entry.get("endpoint_and_unit_aligned") is True
                         pta_by_uid[entry["uid"].strip()] = {
                             "uid": entry["uid"].strip(),
-                            "aligned": bool(entry.get("aligned", False)) and ep_ok,
+                            "aligned": aligned_ok and ep_ok,
                             "endpoint_and_unit_aligned": ep_ok,
                             "justification": str(entry.get("justification", ""))[:180],
                         }
@@ -1090,9 +1130,9 @@ def author_and_verify_blinded_q0(
                 for tid in ca_targets
             ]
             all_targets_aligned = (
-                bool(ver_res.get("all_targets_aligned", False))
+                ver_res.get("all_targets_aligned") is True
                 and len(per_target_alignment) == len(ca_targets)
-                and all(item["aligned"] and item.get("endpoint_and_unit_aligned", False) for item in per_target_alignment)
+                and all(item["aligned"] is True and item.get("endpoint_and_unit_aligned") is True for item in per_target_alignment)
             )
 
             gold_frame = str(ver_res.get("gold_frame") or "other").strip().lower()
@@ -2746,10 +2786,15 @@ def run_independent_r_axis_experiment(
                     addr_scores=score_tables_under(active_spec),
                     max_chunk_reads=min(K_OUT_DEPLOY, len(table_chunks)),
                 )
+                # Round-4 P1-5: Apply per-read certificate stopping to initial base reads too!
+                # Stop immediately upon the first base chunk that certifies (zero post-certificate reads).
+                all_read_t, sel = select_from_seen(active_spec)
                 for ch in base_chunks:
                     seen_table_chunks[ch["chunk_id"]] = ch
+                    all_read_t, sel = select_from_seen(active_spec)
+                    if sel["certified_table_uids"]:
+                        break
                 base_reads = len(seen_table_chunks)
-                all_read_t, sel = select_from_seen(active_spec)
 
                 # Certificate-first reread loop: runs identically for BOTH U and M under strict physical extra budget!
                 remaining_extra = r_cap
@@ -3052,17 +3097,37 @@ def run_full_wing2_pipeline(
             raise RuntimeError(f"BM25 donor bank digest mismatch: {bm25_donor_bank_sha256} != {bm25_donor_bank_expected_sha256}")
         frozen_bm25_donor_bank = json.loads(bdb_bytes.decode("utf-8"))
 
-    # Stage 2: Gate 1A (deterministic, disk-persisted pre-join predictions BEFORE opening gold!)
-    print("[Stage 2] Running non-circular Gate 1A 5-rule compatibility with disk pre-join commitment...", flush=True)
-    gate1a = evaluate_gate1a_corpus(corpus, output_dir=output_dir, locked_manifest_path=locked_manifest_path)
-    print(
-        f"  Gate 1A: decidable={gate1a['n_decidable']}/{gate1a['fixed_cohort_size_N']} | "
-        f"in_pool_OR={gate1a['counts']['in_pool_or_compatible']} | "
-        f"unique_OR_no_type={gate1a['counts']['uniquely_identifiable_or_without_type']} | "
-        f"multi_OR={gate1a['counts']['multi_target_or']} | "
-        f"unique_hRel={gate1a['counts']['uniquely_identifiable_rel_without_type']}",
-        flush=True,
+    # Stage 2: Gate 1A (HONOR E300 Gate-1A exclusion: Round-4 P1-6!)
+    is_gate1b_only_enriched = (
+        str(corpus.get("cohort_name", "")).strip() == "E300"
+        or corpus.get("excluded_from_gate1a") is True
     )
+    if is_gate1b_only_enriched:
+        print("[Stage 2] Skipping Gate 1A inference for pre-registered Gate-1B-only enriched cohort (E300 / excluded_from_gate1a=true).", flush=True)
+        n_dec_e300 = sum(
+            1
+            for p in corpus["papers"]
+            if p.get("record_status", "parsed_cc_by_ok") == "parsed_cc_by_ok"
+            and p["anchor_selection"]["status"] == "decidable"
+        )
+        gate1a: dict[str, Any] = {
+            "excluded_from_gate1a": True,
+            "cohort_name": str(corpus.get("cohort_name", "")),
+            "fixed_cohort_size_N": fixed_n,
+            "n_decidable": n_dec_e300,
+            "reason": "preregistered_gate1b_only_enriched_cohort_excluded_from_gate1a_prevalence_inference",
+        }
+    else:
+        print("[Stage 2] Running non-circular Gate 1A 5-rule compatibility with disk pre-join commitment...", flush=True)
+        gate1a = evaluate_gate1a_corpus(corpus, output_dir=output_dir, locked_manifest_path=locked_manifest_path)
+        print(
+            f"  Gate 1A: decidable={gate1a['n_decidable']}/{gate1a['fixed_cohort_size_N']} | "
+            f"in_pool_OR={gate1a['counts']['in_pool_or_compatible']} | "
+            f"unique_OR_no_type={gate1a['counts']['uniquely_identifiable_or_without_type']} | "
+            f"multi_OR={gate1a['counts']['multi_target_or']} | "
+            f"unique_hRel={gate1a['counts']['uniquely_identifiable_rel_without_type']}",
+            flush=True,
+        )
 
     # Stage 1: Unbiased single-question blinded authoring (identified Methods ONLY) + strict 4-part verifier
     llm = LocalPinnedLLM(
@@ -3141,51 +3206,70 @@ def run_full_wing2_pipeline(
         del sec_eng
         gc.collect()
 
-    # Exact Multinomial Assurance Calculation for n_plan & Decision 4a (ZERO MC noise, full-range exact SW!)
-    prim_cont = primary_gate1b["primary_delta_deploy_arm1_minus_arm3"]["contingency_2x2"]
-    m_obs = max(1, prim_cont["m"])
-    obs_s = (prim_cont["arm1_only_b_n10"] + prim_cont["arm3_only_c_n01"]) / m_obs
-    obs_delta = (prim_cont["arm1_only_b_n10"] - prim_cont["arm3_only_c_n01"]) / m_obs
-    projected_c400_decidable = int(round(400 * gate1a["n_decidable"] / max(1, fixed_n)))
-    projected_c400_admitted = int(round(400 * len(admitted_items) / max(1, fixed_n)))
+    # Exact Multinomial Assurance Calculation for n_plan & Decision 4a (suppressed for E300 Gate-1B-only cohort!)
+    if is_gate1b_only_enriched:
+        c400_planning_block: dict[str, Any] = {
+            "excluded_from_c400_recalibration": True,
+            "cohort_name": str(corpus.get("cohort_name", "")),
+            "reason": "e300_is_gate1b_only_enriched_cohort_not_a_c400_recalibration_frame",
+        }
+    else:
+        prim_cont = primary_gate1b["primary_delta_deploy_arm1_minus_arm3"]["contingency_2x2"]
+        m_obs = max(1, prim_cont["m"])
+        obs_s = (prim_cont["arm1_only_b_n10"] + prim_cont["arm3_only_c_n01"]) / m_obs
+        obs_delta = (prim_cont["arm1_only_b_n10"] - prim_cont["arm3_only_c_n01"]) / m_obs
+        projected_c400_decidable = int(round(400 * gate1a["n_decidable"] / max(1, fixed_n)))
+        projected_c400_admitted = int(round(400 * len(admitted_items) / max(1, fixed_n)))
 
-    print("[Decision 4a] Computing exact multinomial Shan-Wang width assurance...", flush=True)
-    n_plan_obs = stats_mod.plan_n_for_width_assurance(
-        discordance_s=max(0.05, obs_s),
-        delta_true=obs_delta,
-        w_star=0.08,
-        assurance=0.80,
-    )
-    n_plan_conservative = stats_mod.plan_n_for_width_assurance(
-        discordance_s=min(0.95, max(0.15, obs_s + 0.10)),
-        delta_true=0.0,
-        w_star=0.08,
-        assurance=0.80,
-    )
-    # Exact assurance at projected C400 m across discordance sensitivity grid
-    sens_grid: list[dict] = []
-    m_proj_eval = max(30, min(400, projected_c400_admitted))
-    for s_val in (0.15, 0.20, 0.25, 0.30, 0.35, 0.40):
-        a_res = stats_mod.exact_multinomial_width_assurance(
-            m=m_proj_eval,
-            discordance_s=s_val,
+        print("[Decision 4a] Computing exact multinomial Shan-Wang width assurance...", flush=True)
+        n_plan_obs = stats_mod.plan_n_for_width_assurance(
+            discordance_s=max(0.05, obs_s),
+            delta_true=obs_delta,
+            w_star=0.08,
+            assurance=0.80,
+        )
+        n_plan_conservative = stats_mod.plan_n_for_width_assurance(
+            discordance_s=min(0.95, max(0.15, obs_s + 0.10)),
             delta_true=0.0,
             w_star=0.08,
+            assurance=0.80,
         )
-        sens_grid.append(
-            {
-                "discordance_s": s_val,
-                "m_evaluated": m_proj_eval,
-                "ci_engine": a_res["ci_engine"],
-                "exact_assurance": a_res["prob_half_width_le_w_star"],
-                "multinomial_mass_evaluated": a_res["multinomial_mass_evaluated"],
-            }
-        )
+        # Exact assurance at projected C400 m across discordance sensitivity grid
+        sens_grid: list[dict] = []
+        m_proj_eval = max(30, min(400, projected_c400_admitted))
+        for s_val in (0.15, 0.20, 0.25, 0.30, 0.35, 0.40):
+            a_res = stats_mod.exact_multinomial_width_assurance(
+                m=m_proj_eval,
+                discordance_s=s_val,
+                delta_true=0.0,
+                w_star=0.08,
+            )
+            sens_grid.append(
+                {
+                    "discordance_s": s_val,
+                    "m_evaluated": m_proj_eval,
+                    "ci_engine": a_res["ci_engine"],
+                    "exact_assurance": a_res["prob_half_width_le_w_star"],
+                    "multinomial_mass_evaluated": a_res["multinomial_mass_evaluated"],
+                }
+            )
 
-    rec_n_plan_obs = n_plan_obs["recommended_n_plan"] or 400
-    rec_n_plan_cons = n_plan_conservative["recommended_n_plan"] or 400
-    decision_4a_needs_enriched_obs = projected_c400_admitted < rec_n_plan_obs
-    decision_4a_needs_enriched_cons = projected_c400_admitted < rec_n_plan_cons
+        rec_n_plan_obs = n_plan_obs["recommended_n_plan"] or 400
+        rec_n_plan_cons = n_plan_conservative["recommended_n_plan"] or 400
+        decision_4a_needs_enriched_obs = projected_c400_admitted < rec_n_plan_obs
+        decision_4a_needs_enriched_cons = projected_c400_admitted < rec_n_plan_cons
+        c400_planning_block = {
+            "observed_discordance_s": round(obs_s, 6),
+            "observed_delta_deploy": round(obs_delta, 6),
+            "projected_c400_decidable_D": projected_c400_decidable,
+            "projected_c400_admitted_m": projected_c400_admitted,
+            "assurance_at_observed_s": n_plan_obs,
+            "assurance_at_conservative_s_plus_10pp": n_plan_conservative,
+            "exact_assurance_sensitivity_at_projected_m": sens_grid,
+            "decision_4a_enriched_required_at_observed_s": decision_4a_needs_enriched_obs,
+            "decision_4a_enriched_required_at_conservative_s": decision_4a_needs_enriched_cons,
+            "decision_4a_enriched_cohort_required": decision_4a_needs_enriched_cons,
+        }
 
     report = {
         "schema_version": "Wing2PmcGate1abReport@v2",
@@ -3239,18 +3323,7 @@ def run_full_wing2_pipeline(
         "stage4_gate1b_primary": primary_gate1b,
         "stage4_gate1b_secondary_engines": secondary_gate1b,
         "stage5_r_axis_reread": r_axis,
-        "c400_n_plan_and_decision_4a": {
-            "observed_discordance_s": round(obs_s, 6),
-            "observed_delta_deploy": round(obs_delta, 6),
-            "projected_c400_decidable_D": projected_c400_decidable,
-            "projected_c400_admitted_m": projected_c400_admitted,
-            "assurance_at_observed_s": n_plan_obs,
-            "assurance_at_conservative_s_plus_10pp": n_plan_conservative,
-            "exact_assurance_sensitivity_at_projected_m": sens_grid,
-            "decision_4a_enriched_required_at_observed_s": decision_4a_needs_enriched_obs,
-            "decision_4a_enriched_required_at_conservative_s": decision_4a_needs_enriched_cons,
-            "decision_4a_enriched_cohort_required": decision_4a_needs_enriched_cons,
-        },
+        "c400_n_plan_and_decision_4a": c400_planning_block,
     }
 
     report_path = output_dir / "wing2_scientific_report.json"

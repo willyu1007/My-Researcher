@@ -458,9 +458,12 @@ def plan_n_for_width_assurance(
     _get_native_lib()
     max_workers = max(1, min(8, os.cpu_count() or 4))
 
+    if m_min > m_max:
+        raise ValueError(f"Invalid planner bounds: m_min={m_min} > m_max={m_max}")
+    bounded_grid = [m for m in m_grid if m_min <= m <= m_max]
     grid_results: list[dict] = []
     first_passing_grid_m: int | None = None
-    for m in m_grid:
+    for m in bounded_grid:
         row = exact_multinomial_width_assurance(m, discordance_s, delta_true=delta_true, w_star=w_star)
         grid_results.append(row)
         if first_passing_grid_m is None and row["prob_half_width_le_w_star"] >= assurance:
@@ -473,7 +476,9 @@ def plan_n_for_width_assurance(
     )
     integer_refinement: list[dict] = []
     if refine_exact_integer:
-        upper_bound = first_passing_grid_m if first_passing_grid_m is not None else m_max
+        upper_bound = min(m_max, first_passing_grid_m) if first_passing_grid_m is not None else m_max
+        first_passing_integer_m = None
+        achieved_assurance = None
         cands = list(range(m_min, upper_bound + 1))
         for start in range(0, len(cands), max_workers):
             batch = cands[start : start + max_workers]
@@ -501,6 +506,7 @@ def plan_n_for_width_assurance(
         "ci_engine": "shan_wang_2013_exact_inductive",
         "exhaustive_integer_search_from_m_min": bool(refine_exact_integer),
         "m_min_searched": m_min,
+        "m_max_searched": m_max,
         "discordance_s": round(discordance_s, 6),
         "delta_true": round(delta_true, 6),
         "w_star": w_star,
@@ -625,6 +631,12 @@ def run_benchmark_self_test() -> None:
     assert p_nonmono["first_passing_grid_m"] == 150, p_nonmono
     assert p_nonmono["recommended_n_plan"] == 118, p_nonmono
     print(f"  [Non-monotone SW counterexample s=delta=8/47] grid={p_nonmono['first_passing_grid_m']} -> exhaustive exact integer n_plan={p_nonmono['recommended_n_plan']} (assurance={p_nonmono['achieved_assurance']:.6f})")
+    # Bounds enforcement (Round-4 P2-8)
+    p_lo = plan_n_for_width_assurance(discordance_s=8 / 47, delta_true=8 / 47, m_min=30, m_max=100)
+    assert p_lo["recommended_n_plan"] is None, f"Out-of-bounds [30,100] leaked plan: {p_lo}"
+    p_hi = plan_n_for_width_assurance(discordance_s=8 / 47, delta_true=8 / 47, m_min=151, m_max=400)
+    assert p_hi["recommended_n_plan"] is not None and 151 <= p_hi["recommended_n_plan"] <= 400, f"Out-of-bounds [151,400] leaked plan: {p_hi}"
+    print(f"  [Bounds enforcement] [30,100]->{p_lo['recommended_n_plan']} | [151,400]->{p_hi['recommended_n_plan']}")
     print("=== ALL EXACT SHAN-WANG CI & COUNTEREXAMPLE TESTS PASSED ===")
 
 
