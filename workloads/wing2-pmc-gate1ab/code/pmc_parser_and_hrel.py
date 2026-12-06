@@ -389,7 +389,7 @@ def extract_license_info(root: ET.Element) -> dict:
                 for k, v in ext.attrib.items():
                     if k.endswith("href"):
                         lic_href = v.strip()
-        lic_text = re.sub(r"\s+", " ", "".join(lic.itertext())).strip()
+        lic_text = re.sub(r"\s+", " ", " ".join(lic.itertext())).strip()
     else:
         lic_text = ""
     # Strip ALL Unicode format/invisible chars (category Cf, incl. U+00AD soft hyphen, ZWSP, BOM)
@@ -420,7 +420,7 @@ def extract_license_info(root: ET.Element) -> dict:
     )
     # Require unambiguous positive CC-BY match with no unknown hyphenated code suffix (e.g. cc-by-xx)
     has_unambiguous_cc_by = bool(
-        re.search(r"creativecommons\.org/licenses/by/(?:\d+\.\d+/)?(?:\s|$|[^\w\-])", combined, re.I)
+        re.search(r"creativecommons\.org/licenses/by/(?:\d+\.\d+/?)?(?:\s|$|[^\w\-])", combined, re.I)
         or re.search(
             r"\bcc[\s\-]*by(?:[\s\-]+(?:2\.0|3\.0|4\.0))?(?=$|[\s,\.;\)\]]|\s+(?:international|license|unported|attribution|open))",
             combined,
