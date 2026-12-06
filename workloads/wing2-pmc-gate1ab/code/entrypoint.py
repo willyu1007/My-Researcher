@@ -122,11 +122,14 @@ def main() -> None:
     cfg = json.loads(config_path.read_text(encoding="utf-8")) if config_path.exists() else {}
     n_plan = int(cfg.get("n_plan", 30))
 
-    # Deterministic shared cache across the 3 paired cells of the same cycle
+    # Deterministic shared cache across the 3 paired cells of the same cycle.
+    # NEVER write inside input_2 (pinned read-only mount); seed writable shared cache from input_2 if present.
     shared_cache_root = Path(os.environ.get("WING2_SHARED_CACHE_DIR", str(CODE_DIR.parent / ".run_cache")))
-    llm_cache_path = input_2 / "llm_deterministic_cache.json"
-    if not llm_cache_path.exists():
-        llm_cache_path = shared_cache_root / "llm_deterministic_cache.json"
+    shared_cache_root.mkdir(parents=True, exist_ok=True)
+    seed_llm_cache = input_2 / "llm_deterministic_cache.json"
+    llm_cache_path = shared_cache_root / f"llm_cache_{vocab_hash[7:23]}.json"
+    if seed_llm_cache.exists() and not llm_cache_path.exists():
+        llm_cache_path.write_bytes(seed_llm_cache.read_bytes())
 
     report = _load_or_run_shared_report(
         corpus_path=corpus_path,

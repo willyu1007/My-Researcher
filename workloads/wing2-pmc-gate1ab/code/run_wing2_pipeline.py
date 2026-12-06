@@ -270,9 +270,12 @@ VERIFIER_SYSTEM = (
     "You are an independent clinical evidence admission verifier. "
     "Given 3 blinded candidate questions authored strictly from Title+Methods, plus a paper's "
     "masked Results anchor paragraph and target table caption(s), decide which single blinded "
-    "question (if any) genuinely aligns with the evidence requested by the Results anchor and "
-    "target table(s), and extract a concise unmaterialized clinical bridge qualifier from the "
-    "masked Results anchor that is NOT already verbatim in the chosen question. "
+    "question (if any) genuinely aligns with the evidence in the target table caption(s) and anchor. "
+    "STRICT RUBRIC: pick 'baseline_characteristics' ONLY if the target table(s) primarily report "
+    "baseline/demographic/enrollment participant characteristics (NEVER for before/after statistical "
+    "tests, Wilcoxon/regression tests, efficacy comparisons, or adverse events). Pick 'efficacy_outcomes' "
+    "for clinical outcome comparisons, intervention effects, or hypothesis tests. Pick 'safety_or_secondary' "
+    "for adverse events, safety, pharmacokinetics, or subgroup/sensitivity analyses. Pick 'none' if none align. "
     "Return ONLY valid JSON with NO numbered Table/Figure references."
 )
 
@@ -626,11 +629,13 @@ def evaluate_gate1a_corpus(corpus: dict) -> dict:
 # Stage 3 & 4: Frozen Encoders, Frontier Extraction, Donor Bank & Gate 1B 3-Arm
 # ---------------------------------------------------------------------------
 FRONTIER_SYSTEM = (
-    "You are a clinical-trial evidence frontier extractor. "
-    "Given a clinical query q_0 and ONE retrieved narrative paragraph (read 1), extract the "
-    "structured retrieval frontier describing which target table(s) answer q_0. "
-    "If the paragraph does not contain relevant clinical table evidence clues for q_0, return "
-    'empty facets ("key_facets": [], "search_query": ""). '
+    "You are a clinical-trial evidence frontier extractor reading ONE retrieved body passage. "
+    "NEVER repeat or paraphrase the question q_0, and NEVER use snake_case identifiers. "
+    "Extract ONLY NEW concrete clinical entities, outcome variables, statistical tests, subgroup "
+    "labels, measurement scales, arm names, or quantitative findings stated EXPLICITLY in the "
+    "retrieved passage that identify the specific target table answering q_0. "
+    "If the passage does NOT contain specific clinical results/clues answering q_0, set "
+    '"evidence_supported": false and return empty key_facets and empty search_query. '
     "Return ONLY strict JSON with NO numbered Table/Figure references."
 )
 
@@ -731,6 +736,11 @@ def _terminal_select(
     return [r["uid"] for r in scored_rows[:k_out]], scored_rows
 
 
+def _exact_prefix_hit(top_k: list[str], gold_set: set[str], h_needed: int) -> bool:
+    """Table 4-8 #2 offline prefix consistency L_{1:h} = p* (exact top-h prefix match)."""
+    return h_needed > 0 and len(top_k) >= h_needed and set(top_k[:h_needed]).issubset(gold_set)
+
+
 def _classify_failure(
     *,
     hit: bool,
@@ -747,8 +757,8 @@ def _classify_failure(
     h_needed = min(K_OUT_DEPLOY, len(gold_set))
     if len(gold_set & read_set) < h_needed:
         return "addressing_miss"
-    # 2. Gold table(s) WERE read, but not selected in top_k_out: check if sibling table had lexical/role confusion
-    chosen_wrong = [u for u in top_k_out if u not in gold_set]
+    # 2. Gold table(s) WERE read, but not placed in L_{1:h}: check if usurping table shares high clinical overlap
+    chosen_wrong = [u for u in top_k_out[:h_needed] if u not in gold_set]
     gold_toks = set().union(*(parser_mod._norm_tokens(render_table_primary_text(table_units_by_uid[g])) for g in gold_set))
     for w in chosen_wrong:
         w_toks = parser_mod._norm_tokens(render_table_primary_text(table_units_by_uid[w]))
@@ -762,20 +772,27 @@ def extract_frontier_with_llm(llm: LocalPinnedLLM, pmcid: str, unit_uid: str, q0
     prompt = (
         f"Clinical Query q_0: {q0}\n"
         f"Retrieved Narrative Passage: {unit_text}\n\n"
-        "Extract the clinical evidence frontier for locating the target table(s) answering q_0. "
-        "If this passage is unrelated to q_0, return empty key_facets and empty search_query.\n"
+        "Extract ONLY concrete clinical clues stated EXPLICITLY in the Retrieved Narrative Passage "
+        "(specific endpoints, statistical tests, subgroups, drugs/arms, scores, or demographic metrics) "
+        "that pinpoint the exact target table answering q_0. Do NOT copy or paraphrase q_0. "
+        "Use natural space-separated clinical phrases (never snake_case). "
+        "If the passage has no concrete evidence clues for q_0, set evidence_supported to false.\n"
         "Return strict JSON (NO table/figure numbers):\n"
-        '{"search_query": "...", "key_facets": ["facet1", "facet2"], '
+        '{"passage_evidence_query": "...", "key_facets": ["phrase 1", "phrase 2"], '
         '"target_frame_type": "baseline|efficacy|safety|subgroup|other", "evidence_supported": true}'
     )
     res = llm.call_json(
-        role_tag=f"frontier_E:{pmcid}:{unit_uid}",
+        role_tag=f"frontier_E_v2:{pmcid}:{unit_uid}",
         system_prompt=FRONTIER_SYSTEM,
         user_prompt=prompt,
         max_tokens=220,
     )["parsed"]
-    sq = str(res.get("search_query", "") or "").strip()
-    facets = [str(x).strip() for x in (res.get("key_facets") or []) if isinstance(x, str) and x.strip()][:5]
+    sq = re.sub(r"_+", " ", str(res.get("passage_evidence_query") or res.get("search_query") or "")).strip()
+    facets = [
+        re.sub(r"_+", " ", str(x)).strip()
+        for x in (res.get("key_facets") or [])
+        if isinstance(x, str) and x.strip()
+    ][:5]
     supported = bool(res.get("evidence_supported", bool(sq or facets)))
     if not supported:
         sq = ""
@@ -981,7 +998,8 @@ def evaluate_gate1b_for_engine(
                 frontier_facets=frontier["key_facets"] if not used_fallback else [],
                 k_out=K_OUT_DEPLOY,
             )
-            hit = len(set(top_k) & gold_set) >= h_needed
+            hit = _exact_prefix_hit(top_k, gold_set, h_needed)
+            top2_recall_hit = len(set(top_k) & gold_set) >= h_needed
             top1_hit = bool(top_k and top_k[0] in gold_set)
             tot_reads = 1 + len(read_tables)
             tot_tokens = hop1_tok_count + sum(table_toks[u] for u in read_tables)
@@ -990,6 +1008,7 @@ def evaluate_gate1b_for_engine(
             sigma_r = "verified_pass" if hit else ("budget_exhausted" if len(read_tables) < len(table_uids) else "pool_exhausted_miss")
             return {
                 "hit": int(hit),
+                "top2_recall_hit": int(top2_recall_hit),
                 "top1_hit": int(top1_hit),
                 "top_k_out": top_k,
                 "read_tables": read_tables,
@@ -1041,10 +1060,12 @@ def evaluate_gate1b_for_engine(
             frontier_facets=rw["key_facets"],
             k_out=K_OUT_DEPLOY,
         )
-        arm3_hit = len(set(arm3_top_k) & gold_set) >= h_needed
+        arm3_hit = _exact_prefix_hit(arm3_top_k, gold_set, h_needed)
+        arm3_top2_recall = len(set(arm3_top_k) & gold_set) >= h_needed
         arm3_top1 = bool(arm3_top_k and arm3_top_k[0] in gold_set)
         res_arm3 = {
             "hit": int(arm3_hit),
+            "top2_recall_hit": int(arm3_top2_recall),
             "top1_hit": int(arm3_top1),
             "top_k_out": arm3_top_k,
             "read_tables": arm3_read_tables,
@@ -1291,7 +1312,7 @@ def run_independent_r_axis_experiment(
                     frontier_facets=acquired_facets,
                     k_out=K_OUT_DEPLOY,
                 )
-                hit = len(set(top_k) & gold_set) >= h_needed
+                hit = _exact_prefix_hit(top_k, gold_set, h_needed)
                 tot_reads = len(read_t) + extra_used
                 tot_toks = sum(table_toks[u] for u in read_t) + extra_toks
                 fail_attr = _classify_failure(
