@@ -117,22 +117,50 @@ SAFETY_FRAME_RE = re.compile(
     re.I,
 )
 POSTPRANDIAL_STATE_RE = re.compile(
-    r"\b(?:postprandial|post[- ]?meal|after\s+(?:a\s+)?(?:meal|eating|breakfast|lunch|dinner)|"
-    r"oral\s+glucose\s+tolerance|ogtt)\b",
+    r"\b(?:postprandial|post[- ]?meal|after\s+(?:a\s+)?(?:meal|eating|breakfast|lunch|dinner))\b",
     re.I,
 )
 FASTING_STATE_RE = re.compile(
     r"\b(?:fasting|fasted|overnight\s+fast)\b",
     re.I,
 )
+EPISODE_COUNT_Q_RE = re.compile(
+    r"\b(?:number\s+of|count\s+of|frequency\s+of|total)\s+(?:[a-z0-9\-]+\s+){0,4}(?:episodes?|events?|occurrences?|bouts?)\b",
+    re.I,
+)
+
+# Independently signed frozen cohort digests from wing2-pmc/frame/ (P1-E4 & P1-S6)
+LOCKED_COHORT_REGISTRY: dict[str, dict[str, Any]] = {
+    "D50": {
+        "fixed_cohort_size": 50,
+        "manifest_sha256": "d2753feeca0fdad2b30d11075e7d40a6626f0cd45cf946b9329d0bf47318c35f",
+        "sorted_pmcids_sha256": "e9081f201e5077241789c85666f82ab768c63864a734433ce5cf7c1dcc2ce62d",
+    },
+    "C400": {
+        "fixed_cohort_size": 400,
+        "manifest_sha256": "bb5dfb814a27a4ad513e3467eb32bbfbca50b4d825e6e5cf3f25a9b0097afd84",
+        "sorted_pmcids_sha256": "a06e7e9b687b4adfa3624d08003147092dae61a84767293e6706426c54f7e0f0",
+    },
+    "E300": {
+        "fixed_cohort_size": 300,
+        "manifest_sha256": "6e57625140a93d1fec49d08402ed79ab5632868c91916d4d96db246dcff606b2",
+        "sorted_pmcids_sha256": "dafe0ebc0eabc971cf3ba3077028aba4a61eb3b2a94727fc68675af3d6f36f79",
+    },
+}
 
 
-def validate_locked_corpus(corpus: dict) -> int:
-    """E4: Require explicit fixed_cohort_size + locked_pmcids, exact identity reconciliation, and
-    defense-in-depth strict CC-BY license verification on every non-quarantined paper."""
-    if "fixed_cohort_size" not in corpus or "locked_pmcids" not in corpus:
-        raise ValueError("Corpus JSON MUST explicitly declare both 'fixed_cohort_size' and 'locked_pmcids'")
+def validate_locked_corpus(
+    corpus: dict,
+    locked_manifest_path: pathlib.Path | None = None,
+) -> tuple[int, str]:
+    """E4/P1-7: Reconcile corpus intake against the independently signed frozen partition manifest
+    (NEVER trusting self-declared corpus size/IDs alone) and verify strict CC-BY on every active paper."""
+    for req_k in ("cohort_name", "fixed_cohort_size", "locked_manifest_sha256", "locked_pmcids"):
+        if req_k not in corpus:
+            raise ValueError(f"Corpus JSON MUST explicitly declare '{req_k}'")
+    cohort_name = str(corpus["cohort_name"]).strip()
     fixed_n = int(corpus["fixed_cohort_size"])
+    declared_manifest_sha = str(corpus["locked_manifest_sha256"]).strip()
     locked_ids = corpus["locked_pmcids"]
     if not isinstance(locked_ids, list) or len(locked_ids) != fixed_n or len(set(locked_ids)) != fixed_n:
         raise ValueError(
@@ -148,12 +176,49 @@ def validate_locked_corpus(corpus: dict) -> int:
             f"Corpus PMCID identity reconciliation failed (len={len(paper_ids)}, fixed_n={fixed_n}, "
             f"missing_sample={missing}, extra_sample={extra})"
         )
+
+    sorted_ids_sha = hashlib.sha256(json.dumps(sorted(paper_ids)).encode("utf-8")).hexdigest()
+
+    # Reconcile against independently signed registry entry OR explicit external signed manifest file!
+    if cohort_name in LOCKED_COHORT_REGISTRY:
+        reg = LOCKED_COHORT_REGISTRY[cohort_name]
+        if fixed_n != reg["fixed_cohort_size"]:
+            raise ValueError(
+                f"Locked cohort '{cohort_name}' size mismatch: corpus={fixed_n} != signed={reg['fixed_cohort_size']}"
+            )
+        if declared_manifest_sha != reg["manifest_sha256"]:
+            raise ValueError(
+                f"Locked cohort '{cohort_name}' manifest digest mismatch: corpus={declared_manifest_sha} != signed={reg['manifest_sha256']}"
+            )
+        if sorted_ids_sha != reg["sorted_pmcids_sha256"]:
+            raise ValueError(
+                f"Locked cohort '{cohort_name}' PMCID set digest mismatch: corpus={sorted_ids_sha} != signed={reg['sorted_pmcids_sha256']}"
+            )
+    elif locked_manifest_path is None:
+        raise ValueError(
+            f"Unregistered cohort_name={cohort_name!r} requires explicit --locked-manifest file for signed reconciliation"
+        )
+
+    if locked_manifest_path is not None:
+        m_bytes = locked_manifest_path.read_bytes()
+        m_sha = hashlib.sha256(m_bytes).hexdigest()
+        if m_sha != declared_manifest_sha:
+            raise ValueError(
+                f"External locked manifest SHA-256 mismatch: disk={m_sha} != corpus={declared_manifest_sha}"
+            )
+        m_obj = json.loads(m_bytes.decode("utf-8"))
+        m_ids = {r["pmcid"] for r in (m_obj.get("records") or [])}
+        if m_ids != set(paper_ids):
+            raise ValueError(
+                f"External locked manifest PMCID set mismatch: manifest_n={len(m_ids)}, corpus_n={len(paper_ids)}"
+            )
+
     for p in papers:
         if p.get("record_status", "parsed_cc_by_ok") == "parsed_cc_by_ok":
             lic = p.get("license") or {}
             if lic.get("is_strict_cc_by") is not True:
                 raise ValueError(f"Non-CC-BY paper bypassed quarantine in corpus: {p['pmcid']} ({lic})")
-    return fixed_n
+    return fixed_n, sorted_ids_sha
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -405,8 +470,12 @@ def build_table_structured_chunks(unit: dict, bge_tok: FrozenBgeTokenizer) -> li
                 raw_chunks.append((cand, prim))
             else:
                 raw_chunks.append((prim, prim))
-                for f_part, _ in bge_tok.split_text_to_chunks(foot_str, MAX_READ_TOKENS):
-                    raw_chunks.append((f_part, prefix_str))
+                # P2-6: Charge prefix_str inside EVERY footnote continuation chunk so text & primary_text always match!
+                avail = max(64, MAX_READ_TOKENS - bge_tok.count_tokens(prefix_str + " | ", True))
+                for f_part, _ in bge_tok.split_text_to_chunks(foot_str, avail):
+                    full_f = f"{prefix_str} | {f_part}".strip(" |")
+                    full_f, _ = bge_tok.truncate_to_tokens(full_f, MAX_READ_TOKENS)
+                    raw_chunks.append((full_f, prefix_str))
         else:
             raw_chunks.append((prim, prim))
     else:
@@ -662,41 +731,60 @@ STRICT_VERIFIER_SYSTEM = (
     "You are an independent clinical evidence admission verifier operating BEFORE retrieval. "
     "You receive ONE already-frozen blinded question q_0 (authored strictly from Title+Methods), "
     "a masked Results anchor paragraph, and the gold target table caption(s) and headers. "
-    "Evaluate honestly whether q_0 aligns with EVERY gold target table:\n"
-    "- ALIGNED (true): an efficacy / primary-outcome / clinical-evaluation q_0 aligns with tables "
-    "reporting primary or secondary clinical outcomes, intervention vs control comparisons, "
-    "pre/post or before/after outcome changes, statistical tests (Wilcoxon, Mann-Whitney, t-test, "
-    "regression, hazard/odds ratios), clinical biomarkers/titers/scores, or efficacy+safety results "
-    "for the trial's condition; a baseline/demographic q_0 aligns ONLY with baseline/demographic tables; "
-    "a safety q_0 aligns with adverse-event/safety/toxicity tables.\n"
-    "- NOT ALIGNED (false): an efficacy/outcome q_0 against a PURE baseline-demographics table (no "
-    "outcome evaluation), OR a baseline-demographics q_0 against a pure before/after test / efficacy / "
-    "adverse-events table, OR a distinct physiological/temporal state mismatch (e.g., q_0 asks for "
-    "postprandial/post-meal responses while the table reports only fasting measurements, or vice versa), "
-    "OR a table on an unrelated construct.\n"
+    "Evaluate honestly whether q_0 aligns with EVERY gold target table on BOTH construct/endpoint AND unit of analysis:\n"
+    "- ALIGNED (true): an efficacy / primary-outcome / clinical-evaluation q_0 aligns ONLY with tables "
+    "that directly report the SPECIFIC clinical endpoint/domain AND unit of analysis asked by q_0 "
+    "(e.g., primary or secondary clinical outcomes for that exact domain, pre/post or intervention vs "
+    "control comparisons, statistical tests, clinical biomarkers/titers/scores); a baseline/demographic q_0 "
+    "aligns ONLY with baseline/demographic tables; a safety q_0 aligns with adverse-event/safety/toxicity tables.\n"
+    "- NOT ALIGNED (false): REJECT if (a) efficacy/outcome q_0 meets a PURE baseline-demographics table (or vice versa), "
+    "(b) q_0 asks for one physiological state (e.g., postprandial/post-meal) while the table reports only another "
+    "(e.g., fasting measurements, or vice versa when the table headers/rows lack the asked state), "
+    "(c) q_0 asks for one SPECIFIC clinical domain (e.g., mental health outcomes) while the table measures only a "
+    "different companion construct (e.g., family functioning alone, without mental-health outcomes), OR "
+    "(d) q_0 asks for one unit of analysis (e.g., number/count of episodes or events) while the table reports a "
+    "different unit (e.g., patient counts/percentages grouped by severity grade).\n"
     "Also copy ONE exact VERBATIM substring (>= 25 chars) from the masked Results anchor supplying "
     "a concrete novel clinical qualifier (metric, subgroup, test, arm, or outcome detail) NOT already "
     "in q_0 that links to the gold target table(s). Return ONLY valid JSON with NO Table/Figure numbers."
 )
 
 
-def _check_baseline_vs_outcome_contradiction(q0: str, authored_frame: str, gold_caps: list[str]) -> str | None:
-    """Deterministic guard blocking false admissions such as PMC11356300 (baseline q0 vs Wilcoxon table),
-    efficacy q0 vs pure baseline-demographics table, and physiological/metabolic state contradictions
-    such as PMC11926029 (postprandial q0 vs fasting-only measurements table)."""
-    # 1. Physiological/metabolic state contradiction (postprandial vs fasting)
+def _check_baseline_vs_outcome_contradiction(
+    q0: str,
+    authored_frame: str,
+    gold_caps: list[str],
+    gold_full_labels: list[str] | None = None,
+) -> str | None:
+    """Deterministic guard blocking false admissions:
+    1. Physiological/metabolic state contradictions (postprandial vs fasting, checking measured headers/rows
+       so OGTT tables that include fasting t=0 measurements are NOT falsely rejected, P2-5).
+    2. Unit-of-analysis contradictions (e.g. number of diarrhea episodes vs patient rate by grade, P1-1).
+    3. Baseline-demographics vs statistical-test / efficacy-outcome contradictions."""
+    label_texts = gold_full_labels if gold_full_labels is not None else gold_caps
+
+    # 1. Physiological/metabolic state contradiction (postprandial vs fasting, inspecting measured labels!)
     q_postprandial = bool(POSTPRANDIAL_STATE_RE.search(q0))
     q_fasting = bool(FASTING_STATE_RE.search(q0))
     if q_postprandial and not q_fasting:
-        for cap in gold_caps:
-            if FASTING_STATE_RE.search(cap) and not POSTPRANDIAL_STATE_RE.search(cap):
+        for cap, full_lbl in zip(gold_caps, label_texts):
+            if FASTING_STATE_RE.search(cap) and not POSTPRANDIAL_STATE_RE.search(full_lbl):
                 return "metabolic_state_contradiction_postprandial_vs_fasting"
     if q_fasting and not q_postprandial:
-        for cap in gold_caps:
-            if POSTPRANDIAL_STATE_RE.search(cap) and not FASTING_STATE_RE.search(cap):
+        for cap, full_lbl in zip(gold_caps, label_texts):
+            # Only reject explicit postprandial/post-meal tables whose measured labels do NOT include fasting!
+            if POSTPRANDIAL_STATE_RE.search(cap) and not FASTING_STATE_RE.search(full_lbl):
                 return "metabolic_state_contradiction_fasting_vs_postprandial"
 
-    # 2. Baseline-demographics vs statistical-test / efficacy-outcome contradiction
+    # 2. Unit-of-analysis contradiction: query asks for episode/event counts vs table reporting patient rate by grade
+    if EPISODE_COUNT_Q_RE.search(q0) and not re.search(r"\b(?:grade|grades|severity|rate|proportion|percentage)\b", q0, re.I):
+        for full_lbl in label_texts:
+            if re.search(r"\b(?:grade|grades)\b", full_lbl, re.I) and not re.search(
+                r"\b(?:episodes?|events?|occurrences?|bouts?)\b", full_lbl, re.I
+            ):
+                return "unit_of_analysis_contradiction_episodes_vs_grade_rate"
+
+    # 3. Baseline-demographics vs statistical-test / efficacy-outcome contradiction
     q_is_baseline = authored_frame == "baseline_characteristics" or bool(BASELINE_FRAME_RE.search(q0))
     if q_is_baseline:
         for cap in gold_caps:
@@ -849,7 +937,7 @@ def author_and_verify_blinded_q0(
             if tk not in seen_tgt_tuples:
                 seen_tgt_tuples.add(tk)
                 cand_anchors.append(ca)
-                if len(cand_anchors) >= 4:
+                if len(cand_anchors) >= 5:
                     break
         if not cand_anchors:
             cand_anchors = [
@@ -877,13 +965,16 @@ def author_and_verify_blinded_q0(
 
             gold_target_summaries: list[dict] = []
             gold_caps: list[str] = []
+            gold_full_labels: list[str] = []
             gold_primary_stems: set[str] = set()
             for tid in ca_targets:
                 tu = umap[tid]
                 tz = tu.get("table_zones") or {}
                 cap_full = " ".join(p for p in [tz.get("caption_title", ""), tz.get("caption_body", "")] if p).strip()
                 hdr_str = " | ".join((tz.get("column_header_paths") or [])[:12])
+                row_lbls = " | ".join(r.get("row_label", "") for r in (tz.get("body_rows") or [])[:20] if r.get("row_label"))
                 gold_caps.append(cap_full or tu["masked_text"][:180])
+                gold_full_labels.append(" ".join(x for x in (cap_full, hdr_str, row_lbls) if x))
                 gold_primary_stems |= _stem_set(_salient_tokens(render_table_primary_text_for_gate1a(tu)))
                 gold_target_summaries.append(
                     {
@@ -893,8 +984,10 @@ def author_and_verify_blinded_q0(
                     }
                 )
 
-            # Fast deterministic contradiction skip (baseline vs outcome, postprandial vs fasting)
-            contradiction_reason = _check_baseline_vs_outcome_contradiction(q0, authored_frame, gold_caps)
+            # Fast deterministic contradiction skip (baseline vs outcome, metabolic state, unit-of-analysis)
+            contradiction_reason = _check_baseline_vs_outcome_contradiction(
+                q0, authored_frame, gold_caps, gold_full_labels=gold_full_labels
+            )
             if contradiction_reason is not None:
                 eval_obj = {
                     "anchor_uid": ca_uid,
@@ -928,11 +1021,13 @@ def author_and_verify_blinded_q0(
                 f"Gold Target Table(s) ({len(ca_targets)} total):\n"
                 f"{json.dumps(gold_target_summaries, ensure_ascii=False)}\n\n"
                 "Instructions:\n"
-                "1. Check EACH gold target table individually: does q_0 ask for the clinical evidence "
-                "reported in that table? Remember: clinical outcome / efficacy questions DO align with "
-                "primary/secondary outcome tables, pre/post or group comparison tables, Wilcoxon/Mann-Whitney/"
-                "t-test/regression outcome tables, and clinical biomarker/titer tables for the study topic; "
-                "reject only genuine mismatches (e.g., efficacy q_0 vs pure baseline demographics).\n"
+                "1. Check EACH gold target table individually on BOTH clinical endpoint/domain AND unit of analysis: "
+                "does the table DIRECTLY report the specific clinical outcome/construct AND measurement unit asked by q_0? "
+                "REJECT (aligned=false, endpoint_and_unit_aligned=false) if:\n"
+                "   - efficacy q_0 hits a pure baseline-demographics table;\n"
+                "   - q_0 asks for one named clinical domain (e.g. mental health) while the table measures ONLY a companion construct (e.g. family functioning without mental health);\n"
+                "   - q_0 asks for one unit of analysis (e.g. number of episodes) while the table reports a different unit (e.g. patients grouped by severity grade);\n"
+                "   - q_0 asks for postprandial/fasting state absent from the table's caption and measured labels.\n"
                 "2. Copy ONE exact VERBATIM substring (>= 25 chars) from the Masked Results Anchor Paragraph "
                 "above that links to the gold target table(s).\n"
                 "3. Extract a concise unmaterialized_bridge_qualifier (<= 14 words) from that verbatim span "
@@ -941,7 +1036,7 @@ def author_and_verify_blinded_q0(
                 "safety_or_secondary, or other (never return pipe-separated values).\n"
                 "Return strict JSON:\n"
                 "{\n"
-                '  "per_target_alignment": [{"uid": "T...", "aligned": true, "justification": "..."}],\n'
+                '  "per_target_alignment": [{"uid": "T...", "aligned": true, "endpoint_and_unit_aligned": true, "justification": "..."}],\n'
                 '  "all_targets_aligned": true,\n'
                 '  "gold_frame": "efficacy_outcomes",\n'
                 '  "anchor_evidence_span": "exact verbatim substring from anchor...",\n'
@@ -949,10 +1044,10 @@ def author_and_verify_blinded_q0(
                 "}"
             )
             ver_res = llm.call_json(
-                role_tag=f"strict_verifier_v4:{pmcid}:{ca_uid}",
+                role_tag=f"strict_verifier_v5:{pmcid}:{ca_uid}",
                 system_prompt=STRICT_VERIFIER_SYSTEM,
                 user_prompt=ver_prompt,
-                max_tokens=340,
+                max_tokens=360,
             )["parsed"]
 
             raw_pta = ver_res.get("per_target_alignment")
@@ -960,19 +1055,24 @@ def author_and_verify_blinded_q0(
             if isinstance(raw_pta, list):
                 for entry in raw_pta:
                     if isinstance(entry, dict) and isinstance(entry.get("uid"), str):
+                        ep_ok = bool(entry.get("endpoint_and_unit_aligned", entry.get("aligned", False)))
                         pta_by_uid[entry["uid"].strip()] = {
                             "uid": entry["uid"].strip(),
-                            "aligned": bool(entry.get("aligned", False)),
+                            "aligned": bool(entry.get("aligned", False)) and ep_ok,
+                            "endpoint_and_unit_aligned": ep_ok,
                             "justification": str(entry.get("justification", ""))[:180],
                         }
             per_target_alignment = [
-                pta_by_uid.get(tid, {"uid": tid, "aligned": False, "justification": "missing_verifier_judgment"})
+                pta_by_uid.get(
+                    tid,
+                    {"uid": tid, "aligned": False, "endpoint_and_unit_aligned": False, "justification": "missing_verifier_judgment"},
+                )
                 for tid in ca_targets
             ]
             all_targets_aligned = (
                 bool(ver_res.get("all_targets_aligned", False))
                 and len(per_target_alignment) == len(ca_targets)
-                and all(item["aligned"] for item in per_target_alignment)
+                and all(item["aligned"] and item.get("endpoint_and_unit_aligned", False) for item in per_target_alignment)
             )
 
             gold_frame = str(ver_res.get("gold_frame") or "other").strip().lower()
@@ -1175,10 +1275,14 @@ def extract_apriori_anchor_atoms(anchor_masked_text: str) -> dict:
     }
 
 
-def evaluate_gate1a_corpus(corpus: dict, output_dir: pathlib.Path) -> dict:
+def evaluate_gate1a_corpus(
+    corpus: dict,
+    output_dir: pathlib.Path,
+    locked_manifest_path: pathlib.Path | None = None,
+) -> dict:
     """Run strictly non-circular Gate 1A with durable on-disk pre-join prediction commitment
-    and fixed cohort denominator N + locked PMCID identity reconciliation!"""
-    fixed_n = validate_locked_corpus(corpus)
+    and fixed cohort denominator N + independently signed manifest reconciliation!"""
+    fixed_n, _ = validate_locked_corpus(corpus, locked_manifest_path=locked_manifest_path)
     papers = corpus["papers"]
 
     # === STEP A: PRE-JOIN COMMITMENT (ZERO ACCESS TO asel["target_uids"]!) ===
@@ -2653,6 +2757,12 @@ def run_independent_r_axis_experiment(
                                 "target_frame_type": active_frame,
                                 "evidence_supported": True,
                             }
+                            # P1-3: Check certificate IMMEDIATELY on already-read chunks after acquiring a frontier
+                            # (0 extra reads!), AND re-check after EVERY SINGLE new table read so we NEVER spend
+                            # a physical read after the stopping condition is already met!
+                            all_read_t, sel = select_from_seen(active_spec)
+                            if sel["certified_table_uids"]:
+                                break
                             if remaining_extra > 0:
                                 ranked_t = _deterministic_rank_chunks(table_chunks, score_tables_under(active_spec))
                                 added_this_step = 0
@@ -2662,10 +2772,11 @@ def run_independent_r_axis_experiment(
                                     seen_table_chunks[t_ch["chunk_id"]] = t_ch
                                     remaining_extra -= 1
                                     added_this_step += 1
+                                    all_read_t, sel = select_from_seen(active_spec)
+                                    if sel["certified_table_uids"]:
+                                        break
                                     if added_this_step >= K_OUT_DEPLOY or remaining_extra <= 0:
                                         break
-                            all_read_t, sel = select_from_seen(active_spec)
-                            # True certificate-first stop: a RETURNED TABLE CHUNK passed verification!
                             if sel["certified_table_uids"]:
                                 break
 
@@ -2850,9 +2961,12 @@ def run_full_wing2_pipeline(
     donor_bank_expected_sha256: str | None = None,
     bm25_donor_bank_in_path: pathlib.Path | None = None,
     bm25_donor_bank_expected_sha256: str | None = None,
+    locked_manifest_path: pathlib.Path | None = None,
     build_donor_bank: bool = False,
     verify_model_hashes: bool = True,
 ) -> dict:
+    if not isinstance(build_donor_bank, bool):
+        raise ValueError(f"build_donor_bank must be an explicit boolean, got {type(build_donor_bank).__name__}")
     if n_plan <= 0:
         raise ValueError(f"Explicit positive n_plan is required; got {n_plan}")
     # P1-S6: In Cycle 2 / non-builder mode, BOTH frozen D50 donor banks AND their expected SHA-256 digests are MANDATORY!
@@ -2878,7 +2992,21 @@ def run_full_wing2_pipeline(
     corpus_bytes = corpus_path.read_bytes()
     corpus_sha256 = sha256_bytes(corpus_bytes)
     corpus = json.loads(corpus_bytes.decode("utf-8"))
-    fixed_n = validate_locked_corpus(corpus)
+    fixed_n, sorted_ids_sha = validate_locked_corpus(corpus, locked_manifest_path=locked_manifest_path)
+
+    # P1-4 / S6: Hard-lock build_donor_bank=True strictly to the independently signed D50 calibration cohort!
+    if build_donor_bank:
+        d50_reg = LOCKED_COHORT_REGISTRY["D50"]
+        if (
+            corpus.get("cohort_name") != "D50"
+            or fixed_n != d50_reg["fixed_cohort_size"]
+            or sorted_ids_sha != d50_reg["sorted_pmcids_sha256"]
+        ):
+            raise ValueError(
+                "FORBIDDEN (P1-S6): build_donor_bank=True is strictly restricted to the locked D50 calibration cohort "
+                f"(got cohort={corpus.get('cohort_name')!r}, n={fixed_n}, sorted_ids_sha={sorted_ids_sha[:16]}...)"
+            )
+
     print(
         f"[Wing 2 Pipeline v2] Loaded {len(corpus['papers'])}/{fixed_n} locked papers from {corpus_path.name} "
         f"({corpus_sha256[:19]}...) | BGE tok verified ({bge_tok.tokenizer_sha256[:12]}...)",
@@ -2906,7 +3034,7 @@ def run_full_wing2_pipeline(
 
     # Stage 2: Gate 1A (deterministic, disk-persisted pre-join predictions BEFORE opening gold!)
     print("[Stage 2] Running non-circular Gate 1A 5-rule compatibility with disk pre-join commitment...", flush=True)
-    gate1a = evaluate_gate1a_corpus(corpus, output_dir=output_dir)
+    gate1a = evaluate_gate1a_corpus(corpus, output_dir=output_dir, locked_manifest_path=locked_manifest_path)
     print(
         f"  Gate 1A: decidable={gate1a['n_decidable']}/{gate1a['fixed_cohort_size_N']} | "
         f"in_pool_OR={gate1a['counts']['in_pool_or_compatible']} | "
@@ -3124,6 +3252,7 @@ def main() -> None:
     ap.add_argument("--donor-bank-sha256", type=str, default=None)
     ap.add_argument("--bm25-donor-bank", type=pathlib.Path, default=None)
     ap.add_argument("--bm25-donor-bank-sha256", type=str, default=None)
+    ap.add_argument("--locked-manifest", type=pathlib.Path, default=None)
     ap.add_argument("--build-donor-bank", action="store_true")
     ap.add_argument("--skip-weight-hash-verify", action="store_true")
     args = ap.parse_args()
@@ -3137,6 +3266,7 @@ def main() -> None:
         donor_bank_expected_sha256=args.donor_bank_sha256,
         bm25_donor_bank_in_path=args.bm25_donor_bank,
         bm25_donor_bank_expected_sha256=args.bm25_donor_bank_sha256,
+        locked_manifest_path=args.locked_manifest,
         build_donor_bank=args.build_donor_bank,
         verify_model_hashes=not args.skip_weight_hash_verify,
     )

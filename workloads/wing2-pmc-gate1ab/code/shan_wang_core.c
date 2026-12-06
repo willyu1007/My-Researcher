@@ -279,17 +279,18 @@ static int sup_ge_alpha(
     }
     if (p0_hint) *p0_hint = hi_p0 * u_grid[best_g];
 
-    if (ng_u < 3 || best_val < 0.4 * alpha_half) {
+    if (ng_u < 3) {
         return 0;
     }
 
+    /* Refine EVERY local maximum on the boundary-enriched grid (no lower-value filter, no 4-peak cap). */
     int peaks[MAX_GRID];
     int n_peaks = 0;
     for (int g = 0; g < ng_u; g++) {
         int is_peak = (g == 0) ? (probs[0] >= probs[1])
                     : (g == ng_u - 1) ? (probs[ng_u - 1] >= probs[ng_u - 2])
                     : (probs[g] >= probs[g - 1] && probs[g] >= probs[g + 1]);
-        if (is_peak && probs[g] >= 0.35 * alpha_half) {
+        if (is_peak) {
             peaks[n_peaks++] = g;
         }
     }

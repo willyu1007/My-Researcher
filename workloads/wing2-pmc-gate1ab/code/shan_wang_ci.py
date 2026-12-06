@@ -444,37 +444,39 @@ def plan_n_for_width_assurance(
     assurance: float = 0.80,
     m_grid: tuple[int, ...] = (30, 50, 75, 100, 125, 150, 175, 200, 248, 300, 350, 400),
     refine_exact_integer: bool = True,
+    m_min: int = 30,
+    m_max: int = 400,
 ) -> dict:
     """Exact multinomial width-assurance planner using 100% TRUE exact Shan-Wang (2013) inductive CIs
-    across ALL m <= 400 (ZERO method switch!), returning both coarse grid and exact first-passing integer."""
-    # Pre-warm native lib before parallel threads
+    across ALL m <= 400 (ZERO method switch!).
+
+    Because discrete Shan-Wang assurance is non-monotone in m (e.g., s=delta=8/47 passes at m=118
+    with 80.09% then dips to 78.17% at m=125 before reaching 99.88% at m=150), exact integer search
+    exhaustively checks EVERY integer m = m_min, m_min+1, ... in parallel batches and stops at the
+    TRUE globally first passing integer (NEVER assuming monotonicity across coarse grid points!).
+    """
     _get_native_lib()
     max_workers = max(1, min(8, os.cpu_count() or 4))
 
     grid_results: list[dict] = []
     first_passing_grid_m: int | None = None
-    prev_grid_m: int = 30
-
     for m in m_grid:
         row = exact_multinomial_width_assurance(m, discordance_s, delta_true=delta_true, w_star=w_star)
         grid_results.append(row)
-        if first_passing_grid_m is None:
-            if row["prob_half_width_le_w_star"] >= assurance:
-                first_passing_grid_m = m
-                break
-            prev_grid_m = m
+        if first_passing_grid_m is None and row["prob_half_width_le_w_star"] >= assurance:
+            first_passing_grid_m = m
+            break
 
     first_passing_integer_m: int | None = first_passing_grid_m
     achieved_assurance: float | None = (
         grid_results[-1]["prob_half_width_le_w_star"] if first_passing_grid_m is not None else None
     )
     integer_refinement: list[dict] = []
-    if refine_exact_integer and first_passing_grid_m is not None and first_passing_grid_m > prev_grid_m + 1:
-        # Evaluate refinement integers in small parallel batches across CPU cores (GIL released in C)
-        cands = list(range(prev_grid_m + 1, first_passing_grid_m))
-        batch_size = max_workers
-        for start in range(0, len(cands), batch_size):
-            batch = cands[start : start + batch_size]
+    if refine_exact_integer:
+        upper_bound = first_passing_grid_m if first_passing_grid_m is not None else m_max
+        cands = list(range(m_min, upper_bound + 1))
+        for start in range(0, len(cands), max_workers):
+            batch = cands[start : start + max_workers]
             with ThreadPoolExecutor(max_workers=len(batch)) as pool:
                 batch_rows = list(
                     pool.map(
@@ -497,6 +499,8 @@ def plan_n_for_width_assurance(
 
     return {
         "ci_engine": "shan_wang_2013_exact_inductive",
+        "exhaustive_integer_search_from_m_min": bool(refine_exact_integer),
+        "m_min_searched": m_min,
         "discordance_s": round(discordance_s, 6),
         "delta_true": round(delta_true, 6),
         "w_star": w_star,
@@ -616,6 +620,11 @@ def run_benchmark_self_test() -> None:
     p_cons = plan_n_for_width_assurance(discordance_s=3 / 23 + 0.10, delta_true=0.0, w_star=0.08, assurance=0.80)
     assert p_cons["recommended_n_plan"] == 180, p_cons
     print(f"  [Exact integer SW planner conservative s=3/23+0.10] n_plan={p_cons['recommended_n_plan']} (assurance={p_cons['achieved_assurance']:.6f})")
+    # Astra Round-3 non-monotone counterexample: s=delta=8/47 passes at m=118 (80.09%) before dipping at m=125 (78.17%)!
+    p_nonmono = plan_n_for_width_assurance(discordance_s=8 / 47, delta_true=8 / 47, w_star=0.08, assurance=0.80)
+    assert p_nonmono["first_passing_grid_m"] == 150, p_nonmono
+    assert p_nonmono["recommended_n_plan"] == 118, p_nonmono
+    print(f"  [Non-monotone SW counterexample s=delta=8/47] grid={p_nonmono['first_passing_grid_m']} -> exhaustive exact integer n_plan={p_nonmono['recommended_n_plan']} (assurance={p_nonmono['achieved_assurance']:.6f})")
     print("=== ALL EXACT SHAN-WANG CI & COUNTEREXAMPLE TESTS PASSED ===")
 
 

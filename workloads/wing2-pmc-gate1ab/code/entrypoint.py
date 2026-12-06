@@ -147,6 +147,13 @@ def compute_full_dir_digest(target_dir: Path) -> dict[str, Any]:
     return {"aggregate": aggregate, "files": entries}
 
 
+def parse_strict_bool(val: Any, field_name: str) -> bool:
+    """Require genuine JSON boolean (rejecting strings like 'false' that bool() coerces to True, P1-4)."""
+    if isinstance(val, bool):
+        return val
+    raise ValueError(f"workload_config.json field '{field_name}' must be a JSON boolean, got {val!r}")
+
+
 def _load_or_run_shared_report(
     *,
     corpus_path: Path,
@@ -155,6 +162,7 @@ def _load_or_run_shared_report(
     donor_bank_expected_sha256: str | None,
     bm25_donor_bank_path: Path | None,
     bm25_donor_bank_expected_sha256: str | None,
+    locked_manifest_path: Path | None,
     build_donor_bank: bool,
     seed_llm_cache_path: Path | None,
     cache_dir: Path,
@@ -193,6 +201,7 @@ def _load_or_run_shared_report(
             donor_bank_expected_sha256=donor_bank_expected_sha256,
             bm25_donor_bank_in_path=bm25_donor_bank_path,
             bm25_donor_bank_expected_sha256=bm25_donor_bank_expected_sha256,
+            locked_manifest_path=locked_manifest_path,
             build_donor_bank=build_donor_bank,
             verify_model_hashes=True,
         )
@@ -229,10 +238,12 @@ def main() -> None:
         raise FileNotFoundError(f"Required workload_config.json missing in {input_2}")
     cfg_bytes = config_path.read_bytes()
     cfg = json.loads(cfg_bytes.decode("utf-8"))
-    if "n_plan" not in cfg or int(cfg["n_plan"]) <= 0:
+    if "n_plan" not in cfg or isinstance(cfg["n_plan"], bool) or int(cfg["n_plan"]) <= 0:
         raise ValueError("workload_config.json MUST specify an explicit positive integer 'n_plan'")
     n_plan = int(cfg["n_plan"])
-    build_donor_bank = bool(cfg.get("build_donor_bank", False))
+    build_donor_bank = parse_strict_bool(cfg.get("build_donor_bank", False), "build_donor_bank")
+    locked_manifest_candidate = input_1 / "locked_manifest.json"
+    locked_manifest_path = locked_manifest_candidate if locked_manifest_candidate.exists() else None
     donor_bank_expected_sha256 = cfg.get("donor_bank_expected_sha256")
     bm25_donor_bank_expected_sha256 = cfg.get("bm25_donor_bank_expected_sha256")
     donor_bank_path = donor_bank_candidate if donor_bank_candidate.exists() else None
@@ -284,6 +295,7 @@ def main() -> None:
         donor_bank_expected_sha256=donor_bank_expected_sha256,
         bm25_donor_bank_path=bm25_donor_bank_path,
         bm25_donor_bank_expected_sha256=bm25_donor_bank_expected_sha256,
+        locked_manifest_path=locked_manifest_path,
         build_donor_bank=build_donor_bank,
         seed_llm_cache_path=seed_llm_cache if seed_llm_cache.exists() else None,
         cache_dir=shared_cache_root,

@@ -38,8 +38,8 @@ from dataclasses import dataclass
 ROMAN_TOKEN = r"(?:M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{1,3})|V|X|L)"
 NUMBER_TOKEN = (
     r"(?:"
-    r"\([A-Za-z]?\d+(?:\.\d+)*[a-zA-Z]?\)"
-    r"|\((?:[IVX]{2,4}|[IVX])\)"
+    r"\(\s*[A-Za-z]?\d+(?:\.\d+)*[a-zA-Z]?\s*\)"
+    r"|\(\s*(?:[IVX]{2,4}|[IVX])[a-zA-Z]?\s*\)"
     r"|[A-Z]\.\d+(?:\.\d+)*[a-zA-Z]?"
     r"|[SsEe]?\d+(?:\.\d+)*[a-zA-Z]?"
     r"|(?:[IVX]{2,4}|[IVX])(?=\b)"
@@ -98,12 +98,12 @@ STRICT_LEAK_RE = re.compile(
     r"\\(?:ref|eqref|cref|Cref|autoref|nameref|hyperref|label|cite[a-zA-Z]*|texorpdfstring)\b"
     r"|<xref\b|<label\b"
     r"|\b(?:[SsEe]\d+[a-zA-Z]?)\s+(?:Tables?|Tbl\.?|Tab\.?|Figures?|Figs?\.?|Texts?|Files?|Materials?|Data|Appendix|Sections?|Panels?|Supplements?)\b"
-    r"|\b(?:Tbl|Tab|Figs?|eFigs?|Secs?|App|Eqs?)\.[\s~\xa0]*(?:(?:no\.?|#)\s*)?(?:\([A-Za-z]?\d+(?:\.\d+)*\)|\((?:[IVX]{2,4}|[IVX])\)|[A-Z]\.\d+(?:\.\d+)*|[SsEe]?\d+(?:\.\d+)*[a-zA-Z]?|(?:[IVX]{2,4}|[IVX])\b)"
+    r"|\b(?:Tbl|Tab|Figs?|eFigs?|Secs?|App|Eqs?)\.[\s~\xa0]*(?:(?:no\.?|#)\s*)?(?:\(\s*[A-Za-z]?\d+(?:\.\d+)*[a-zA-Z]?\s*\)|\(\s*(?:[IVX]{2,4}|[IVX])[a-zA-Z]?\s*\)|[A-Z]\.\d+(?:\.\d+)*|[SsEe]?\d+(?:\.\d+)*[a-zA-Z]?|(?:[IVX]{2,4}|[IVX])\b)"
     r"|\b(?:(?:Supplementary|Supplemental|Online|Appendix|Additional|Web|Extended\s+Data|Supporting|Data)\s+)?"
     r"(?:Table|Tables|Tbl\.?|Tab\.?|eTable|eTables|Fig\.?|Figs\.?|Figure|Figures|eFig\.?|eFigure|"
     r"Section|Sections|Sec\.?|Appendix|Appendices|Theorem|Lemma|Proposition|Corollary|Equation|Eq\.?|Panel|"
     r"Material|Materials|Supplement|Supplements|File|Files|Resource|Resources)"
-    r"(?:[\s~\xa0]+(?:(?:no\.?|#)\s*)?(?:\([A-Za-z]?\d+(?:\.\d+)*\)|\((?:[IVX]{2,4}|[IVX])\)|[A-Z]\.\d+(?:\.\d+)*|[SsEe]?\d+(?:\.\d+)*[a-zA-Z]?|(?:[IVX]{2,4}|[IVX])\b)|\d+(?:\.\d+)*[a-zA-Z]?)",
+    r"(?:[\s~\xa0]+(?:(?:no\.?|#)\s*)?(?:\(\s*[A-Za-z]?\d+(?:\.\d+)*[a-zA-Z]?\s*\)|\(\s*(?:[IVX]{2,4}|[IVX])[a-zA-Z]?\s*\)|[A-Z]\.\d+(?:\.\d+)*|[SsEe]?\d+(?:\.\d+)*[a-zA-Z]?|(?:[IVX]{2,4}|[IVX])\b)|\d+(?:\.\d+)*[a-zA-Z]?)",
     re.I,
 )
 
@@ -225,9 +225,12 @@ def parse_table_zones(table_wrap: ET.Element) -> dict:
     body_rows: list[dict] = []
     tbl = table_wrap.find(".//table")
     if tbl is not None:
-        def _expand_section_grid(trs: list[ET.Element]) -> list[list[str]]:
-            """Full 2D HTML/JATS table grid expansion tracking BOTH rowspan and colspan (fixes Astra S2!)."""
-            grid: dict[tuple[int, int], str] = {}
+        def _expand_section_grid(trs: list[ET.Element]) -> list[list[tuple[str, bool]]]:
+            """Full 2D HTML/JATS table grid expansion tracking BOTH rowspan and colspan, preserving
+            cell occupancy (missing vs observed cells, P2-2) and honoring arbitrary declared rowspan
+            within the section (no arbitrary 32-row cap, P2-3)."""
+            grid: dict[tuple[int, int], tuple[str, bool]] = {}
+            n_trs = len(trs)
             max_r = 0
             max_c = 0
             for r_i, tr in enumerate(trs):
@@ -238,30 +241,45 @@ def parse_table_zones(table_wrap: ET.Element) -> dict:
                     while (r_i, c_i) in grid:
                         c_i += 1
                     txt = extract_xml_text_with_masked_xref(c)[1]
+                    raw_cspan = (c.attrib.get("colspan") or "1").strip()
                     try:
-                        cspan = max(1, min(32, int(c.attrib.get("colspan", "1"))))
+                        cspan = int(raw_cspan)
                     except ValueError:
                         cspan = 1
+                    if cspan < 1:
+                        cspan = 1
+                    if cspan > 256:
+                        raise ValueError(f"Unsupported table colspan={cspan} (>256)")
+
+                    raw_rspan = (c.attrib.get("rowspan") or "1").strip()
                     try:
-                        rspan = max(1, min(32, int(c.attrib.get("rowspan", "1"))))
+                        rspan = int(raw_rspan)
                     except ValueError:
                         rspan = 1
+                    # HTML/JATS spec: rowspan=0 means span through end of section; clamp declared rowspan to section rows
+                    if rspan == 0:
+                        rspan = max(1, n_trs - r_i)
+                    elif rspan < 0:
+                        rspan = 1
+                    else:
+                        rspan = min(rspan, max(1, n_trs - r_i))
+
                     for dr in range(rspan):
                         for dc in range(cspan):
-                            grid[(r_i + dr, c_i + dc)] = txt
+                            grid[(r_i + dr, c_i + dc)] = (txt, True)
                     max_r = max(max_r, r_i + rspan)
                     max_c = max(max_c, c_i + cspan)
                     c_i += cspan
-            rows_out: list[list[str]] = []
+            rows_out: list[list[tuple[str, bool]]] = []
             for r_i in range(max_r):
-                row_vals = [grid.get((r_i, c_i), "") for c_i in range(max_c)]
-                if any(row_vals):
+                row_vals = [grid.get((r_i, c_i), ("", False)) for c_i in range(max_c)]
+                if any(txt for txt, obs in row_vals if obs):
                     rows_out.append(row_vals)
             return rows_out
 
         thead = tbl.find("thead")
         if thead is not None:
-            header_rows = _expand_section_grid(thead.findall("tr"))
+            header_rows = [[txt for txt, _ in row] for row in _expand_section_grid(thead.findall("tr"))]
         max_cols = max((len(r) for r in header_rows), default=0)
         for c_idx in range(max_cols):
             parts_h: list[str] = []
@@ -275,18 +293,22 @@ def parse_table_zones(table_wrap: ET.Element) -> dict:
         row_nodes = tbody.findall("tr") if tbody is not None else [tr for tr in tbl.findall("tr") if thead is None]
         body_grid_rows = _expand_section_grid(row_nodes)
         current_group_header = ""
-        for r_idx, cells in enumerate(body_grid_rows):
+        for r_idx, cell_pairs in enumerate(body_grid_rows):
+            cells = [txt for txt, _ in cell_pairs]
             if not any(cells):
                 continue
-            non_empty = [c for c in cells if c]
-            if len(set(non_empty)) == 1 and len(cells) >= 2 and all((x == "" or x == non_empty[0]) for x in cells):
+            non_empty = [txt for txt, obs in cell_pairs if obs and txt]
+            if len(set(non_empty)) == 1 and len(cell_pairs) >= 2 and all((not obs or txt == "" or txt == non_empty[0]) for txt, obs in cell_pairs):
                 current_group_header = non_empty[0]
                 continue
             row_label = cells[0] if cells else ""
             paired_cells = []
-            for c_idx, val in enumerate(cells):
+            for c_idx, (val, is_observed) in enumerate(cell_pairs):
+                if not is_observed or not val.strip():
+                    # P2-2: Never fabricate observed measurements for missing or empty padded cells!
+                    continue
                 col_h = column_header_paths[c_idx] if c_idx < len(column_header_paths) else ""
-                paired_cells.append({"col_index": c_idx, "header": col_h, "value": val})
+                paired_cells.append({"col_index": c_idx, "header": col_h, "value": val, "observed": True})
             body_rows.append(
                 {
                     "row_index": r_idx,
@@ -345,7 +367,8 @@ def extract_license_info(root: ET.Element) -> dict:
         lic_text = re.sub(r"\s+", " ", "".join(lic.itertext())).strip()
     else:
         lic_text = ""
-    combined = f"{lic_type} {lic_href} {lic_text}".lower()
+    # Normalize ALL Unicode hyphens/dashes/minus signs to ASCII '-' before license classification (P1-9)!
+    combined = re.sub(r"[\u2010-\u2015\u2212\ufe58\ufe63\uff0d]", "-", f"{lic_type} {lic_href} {lic_text}".lower())
     has_cc_by = bool(
         "creativecommons.org/licenses/by/" in combined
         or re.search(r"\bcc[\s\-]*by\b", combined, re.I)
@@ -371,9 +394,32 @@ def extract_license_info(root: ET.Element) -> dict:
     }
 
 
-def parse_pmc_xml_bytes(pmcid: str, xml_bytes: bytes) -> dict:
-    """Parse JATS XML into structured, masked units with full-stream zero-leakage verification."""
+def extract_jats_pmcid(root: ET.Element) -> str | None:
+    """Extract normalized PMCID declared inside JATS <article-meta>/<article-id> (P1-8)."""
+    for aid in root.findall(".//article-meta//article-id"):
+        ptype = (aid.attrib.get("pub-id-type") or "").strip().lower()
+        if ptype in ("pmc", "pmcid", "pmc-uid"):
+            raw = re.sub(r"\s+", "", "".join(aid.itertext())).upper()
+            if not raw:
+                continue
+            raw = raw.split(".", 1)[0]
+            if raw.isdigit():
+                return f"PMC{raw}"
+            if raw.startswith("PMC") and raw[3:].isdigit():
+                return raw
+    return None
+
+
+def parse_pmc_xml_bytes(pmcid: str, xml_bytes: bytes, *, require_matching_jats_pmcid: bool = True) -> dict:
+    """Parse JATS XML into structured, masked units with full-stream zero-leakage verification
+    and JATS <article-id> identity verification (P1-8)."""
     root = ET.fromstring(xml_bytes)
+    xml_declared_pmcid = extract_jats_pmcid(root)
+    norm_expected = pmcid.strip().upper()
+    if require_matching_jats_pmcid and xml_declared_pmcid is not None and xml_declared_pmcid != norm_expected:
+        raise ValueError(
+            f"JATS_PMCID_MISMATCH: requested={norm_expected}, xml_declared={xml_declared_pmcid}"
+        )
     title_el = root.find(".//article-title")
     raw_title = re.sub(r"\s+", " ", "".join(title_el.itertext()).replace("\xa0", " ")).strip() if title_el is not None else pmcid
     masked_title = mask_text(raw_title)
@@ -590,6 +636,7 @@ def parse_pmc_xml_bytes(pmcid: str, xml_bytes: bytes) -> dict:
 
     return {
         "pmcid": pmcid,
+        "xml_declared_pmcid": xml_declared_pmcid,
         "xml_sha256": hashlib.sha256(xml_bytes).hexdigest(),
         "raw_title": raw_title,
         "masked_title": masked_title,
@@ -623,16 +670,26 @@ ANCHOR_STOPWORDS = {
 }
 
 
+def _preserve_clinical_operators(text: str) -> str:
+    """Replace meaningful clinical comparison operators (<, >, <=, >=, ≤, ≥) with explicit tokens
+    so tables such as 'age <65' vs 'age >65' are NEVER conflated during punctuation normalization (P2-1)."""
+    s = (text or "").lower()
+    s = s.replace("≤", " op_le ").replace("≥", " op_ge ")
+    s = s.replace("<=", " op_le ").replace(">=", " op_ge ")
+    s = s.replace("<", " op_lt ").replace(">", " op_gt ")
+    return s
+
+
 def content_tokens(masked_text: str) -> list[str]:
-    clean = re.sub(r"\[(?:XREF|CITE|NUM|LABEL|REF|PTR)\]", " ", masked_text)
-    toks = re.findall(r"[A-Za-z][A-Za-z0-9\-]{2,}", clean.lower())
+    clean = re.sub(r"\[(?:XREF|CITE|NUM|LABEL|REF|PTR)\]", " ", _preserve_clinical_operators(masked_text))
+    toks = re.findall(r"op_(?:lt|gt|le|ge)|[a-z][a-z0-9\-]{2,}", clean)
     return [t for t in toks if t not in ANCHOR_STOPWORDS]
 
 
 def _norm_alnum_sig(text: str) -> str:
-    """Punctuation-invariant lowercase alphanumeric signature for post-mask ambiguity checks (S1)."""
-    clean = re.sub(r"\[(?:XREF|CITE|NUM|LABEL|REF|PTR)\]", " ", (text or "").lower())
-    return " ".join(re.findall(r"[a-z0-9]+", clean))
+    """Cosmetic-punctuation-invariant signature preserving clinical comparison operators (<, >, <=, >=) (S1/P2-1)."""
+    clean = re.sub(r"\[(?:XREF|CITE|NUM|LABEL|REF|PTR)\]", " ", _preserve_clinical_operators(text))
+    return " ".join(re.findall(r"op_(?:lt|gt|le|ge)|[a-z0-9]+", clean))
 
 
 def _normalized_table_signature(unit: dict) -> str:
@@ -1255,13 +1312,14 @@ def run_pmc04_regression_test() -> None:
     assert preds[utility_tables[0]]["pred"] == 0, f"Expected pred=0 on {utility_tables[0]}: {preds}"
     assert sum(p["pred"] for p in preds.values()) == 1, f"Expected unique match, got {preds}"
 
-    # Verify strict leak detector catches ALL Astra pointer leak probes (incl. Supplemental Material 2, Fig.2, Table II, S1 Table, Supplementary file1, Table (II), Figure no. 2)
+    # Verify strict leak detector catches ALL Astra pointer leak probes (incl. Table ( II ), Table (IIa), Figure no. 2)
     for bad in (
         "See Fig. 2 for details",
         "Check Fig.2 immediately",
         "Refer to Table II in the paper",
         "Refer to Table (II) in the appendix",
-        "See Figure no. 2 for trends",
+        "Refer to Table ( II ) and Table (IIa) in results",
+        "See Figure no. 2 and Figure ( 2b ) for trends",
         "Listed in S1 Table and Table S1",
         "Available in Supplemental Material 2",
         "Download Supplementary file1 (PDF 479 KB) and Table1",
@@ -1339,11 +1397,13 @@ def run_pmc04_regression_test() -> None:
     res_rs = evaluate_h_rel_apriori(q_cross, extract_candidate_role_tuples(t_rs))
     assert res_rs["pred"] == 0, f"Rowspan false-positive leaked! {res_rs}"
 
-    # Verify strict CC-BY license predicate blocks space-separated CC BY NC / CC BY ND / CC BY SA (E4)
+    # Verify strict CC-BY license predicate blocks ASCII AND Unicode-hyphen CC BY-NC / ND / SA (E4 / P1-9)
     for bad_lic in (
         "This article is distributed under the terms of CC BY NC 4.0.",
         "Licensed under CC BY ND 4.0 International.",
         "Distributed under CC BY SA 4.0.",
+        "Licensed under CC BY\u2011NC\u2011ND 4.0.",
+        "Licensed under CC BY\u2013NC 4.0.",
         "Creative Commons Attribution Non-Commercial 4.0 License.",
         "Creative Commons Attribution-NoDerivatives 4.0.",
     ):
@@ -1355,11 +1415,64 @@ def run_pmc04_regression_test() -> None:
         lic_res = parse_pmc_xml_bytes("PMC_LIC_BAD", bad_xml)["license"]
         assert lic_res["is_strict_cc_by"] is False, f"Restricted license bypassed CC-BY quarantine: {bad_lic!r} -> {lic_res}"
     good_xml = (
-        b'<article><front><article-meta><title-group><article-title>Lic</article-title></title-group>'
+        b'<article><front><article-meta><article-id pub-id-type="pmc">9999999</article-id><title-group><article-title>Lic</article-title></title-group>'
         b'<permissions><license><license-p>Open access under CC BY 4.0.</license-p></license></permissions>'
         b'</article-meta></front><body><sec><title>Results</title><p>Text.</p></sec></body></article>'
     )
-    assert parse_pmc_xml_bytes("PMC_LIC_OK", good_xml)["license"]["is_strict_cc_by"] is True
+    assert parse_pmc_xml_bytes("PMC9999999", good_xml)["license"]["is_strict_cc_by"] is True
+    # Verify JATS <article-id> PMCID mismatch raises ValueError (P1-8)
+    try:
+        parse_pmc_xml_bytes("PMC1111111", good_xml)
+        raise AssertionError("JATS_PMCID_MISMATCH failed to raise!")
+    except ValueError as exc:
+        assert "JATS_PMCID_MISMATCH" in str(exc)
+
+    # Verify missing table cell occupancy (P2-2): Headache only under Treated; Placebo at 12 weeks only on Nausea row -> pred=0!
+    missing_cell_xml = b"""<article><front><article-meta><title-group><article-title>Occ</article-title></title-group>
+    <permissions><license><license-p>CC BY 4.0</license-p></license></permissions></article-meta></front>
+    <body><sec><title>Results</title><p>Events in <xref ref-type="table" rid="t1">Table 1</xref>.</p>
+    <table-wrap id="t1"><label>Table 1</label><caption><title>Adverse events</title></caption>
+    <table><thead><tr><th>Event</th><th>Treated at 24 weeks</th><th>Placebo at 12 weeks</th></tr></thead>
+    <tbody>
+      <tr><td>Headache</td><td>4 (3%)</td></tr>
+      <tr><td>Nausea</td><td>1 (1%)</td><td>7 (6%)</td></tr>
+    </tbody></table></table-wrap></sec></body></article>"""
+    p_occ = parse_pmc_xml_bytes("PMC_OCC", missing_cell_xml)
+    t_occ = next(u for u in p_occ["units"] if u["kind"] == "table")
+    q_headache = parse_query_role_contract("Which table reports headache for placebo at 12 weeks?")
+    assert evaluate_h_rel_apriori(q_headache, extract_candidate_role_tuples(t_occ))["pred"] == 0, "Missing cell leaked positive prediction!"
+
+    # Verify rowspan="33" is honored across all 33 rows without capping at 32 (P2-3)!
+    rows_33 = "".join(
+        f'<tr>{"<td rowspan=\"33\">Placebo</td>" if i == 0 else ""}<td>Row{i}</td></tr>'
+        for i in range(33)
+    )
+    rs33_xml = (
+        f'<article><front><article-meta><title-group><article-title>RS33</article-title></title-group>'
+        f'<permissions><license><license-p>CC BY 4.0</license-p></license></permissions></article-meta></front>'
+        f'<body><sec><title>Results</title><p>Data <xref ref-type="table" rid="t1">Table 1</xref>.</p>'
+        f'<table-wrap id="t1"><label>Table 1</label><caption><title>Long table</title></caption>'
+        f'<table><thead><tr><th>Arm</th><th>Metric</th></tr></thead><tbody>{rows_33}</tbody></table>'
+        f'</table-wrap></sec></body></article>'
+    ).encode("utf-8")
+    p_rs33 = parse_pmc_xml_bytes("PMC_RS33", rs33_xml)
+    t_rs33 = next(u for u in p_rs33["units"] if u["kind"] == "table")
+    last_row_cells = {c["header"]: c["value"] for c in t_rs33["table_zones"]["body_rows"][-1]["cells"]}
+    assert last_row_cells == {"Arm": "Placebo", "Metric": "Row32"}, f"rowspan=33 shifted column 33: {last_row_cells}"
+
+    # Verify clinical comparison operators (<65 vs >65) are preserved in ambiguity signatures (P2-1)!
+    op_xml = b"""<article><front><article-meta><title-group><article-title>Age Ops</article-title></title-group>
+    <permissions><license><license-p>CC BY 4.0</license-p></license></permissions></article-meta></front>
+    <body><sec><title>Results</title>
+    <p>Adverse events stratified for participants with age &lt;65 years are reported in <xref ref-type="table" rid="t1">Table 1</xref>.</p>
+    <table-wrap id="t1"><label>Table 1</label><caption><title>Adverse events by age &lt;65</title></caption>
+    <table><thead><tr><th>Event</th><th>Count</th></tr></thead><tbody><tr><td>Headache</td><td>5</td></tr></tbody></table></table-wrap>
+    <table-wrap id="t2"><label>Table 2</label><caption><title>Adverse events by age &gt;65</title></caption>
+    <table><thead><tr><th>Event</th><th>Count</th></tr></thead><tbody><tr><td>Headache</td><td>5</td></tr></tbody></table></table-wrap>
+    </sec></body></article>"""
+    p_op = parse_pmc_xml_bytes("PMC_OPS", op_xml)
+    sel_op = select_first_recoverable_results_anchor(p_op)
+    assert sel_op["status"] == "decidable", f"Clinical operators <65 vs >65 falsely collapsed as ambiguous: {sel_op}"
 
     # Verify Astra's identical-distractor AND trailing-period near-duplicate decidability probes on PMC11356300 (S1)
     pmc11356300_xml = pathlib.Path("/Users/yurui/Desktop/phd-compositional-evidence/wing2-pmc/dev50/raw_xml/PMC11356300.xml")
