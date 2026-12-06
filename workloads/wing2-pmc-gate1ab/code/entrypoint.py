@@ -85,14 +85,31 @@ def format_ecmascript_number(value: float) -> str:
     return f"-{out}" if neg else out
 
 
+MAX_SAFE_ECMA_INT = (1 << 53) - 1
+
+
 def canonical_json(obj: Any) -> str:
-    """ECMAScript/RFC-8785 JCS compatible canonical JSON serializer matching canonicalizeExperimentV2Json."""
+    """ECMAScript/RFC-8785 JCS compatible canonical JSON serializer matching canonicalizeExperimentV2Json:
+    - IEEE-754 float formatting identical to ECMAScript Number.prototype.toString()
+    - Rejects integers outside IEEE-754 safe integer range (-2^53+1 .. 2^53-1)
+    - Sorts object keys by UTF-16 code unit order (matching JS Array.prototype.sort / RFC 8785 JCS)
+    """
     if obj is None:
         return "null"
     if isinstance(obj, bool):
         return "true" if obj else "false"
     if isinstance(obj, int):
-        return str(obj)
+        if abs(obj) <= MAX_SAFE_ECMA_INT:
+            return str(obj)
+        try:
+            as_float = float(obj)
+        except OverflowError as exc:
+            raise ValueError(f"Integer {obj} overflows IEEE-754 double for ECMAScript canonical JSON") from exc
+        if not math.isfinite(as_float) or int(as_float) != obj:
+            raise ValueError(
+                f"Integer {obj} cannot be represented losslessly as an ECMAScript IEEE-754 Number"
+            )
+        return format_ecmascript_number(as_float)
     if isinstance(obj, float):
         return format_ecmascript_number(obj)
     if isinstance(obj, str):
@@ -100,7 +117,7 @@ def canonical_json(obj: Any) -> str:
     if isinstance(obj, (list, tuple)):
         return "[" + ",".join(canonical_json(item) for item in obj) + "]"
     if isinstance(obj, dict):
-        items = sorted(obj.items(), key=lambda kv: kv[0])
+        items = sorted(obj.items(), key=lambda kv: kv[0].encode("utf-16-be"))
         return "{" + ",".join(f"{json.dumps(k, ensure_ascii=False)}:{canonical_json(v)}" for k, v in items) + "}"
     raise TypeError(f"Unsupported type for canonical_json: {type(obj)!r}")
 
@@ -116,13 +133,13 @@ def atomic_write_bytes(path: Path, data: bytes) -> None:
     os.replace(tmp, path)
 
 
-def compute_full_code_dir_digest(code_dir: Path) -> dict[str, str]:
-    """Hash ALL source files in code_dir (ignoring __pycache__/.DS_Store) for complete cache binding."""
+def compute_full_dir_digest(target_dir: Path) -> dict[str, Any]:
+    """Hash ALL files in target_dir recursively (ignoring __pycache__/hidden/bytecode files)."""
     entries: dict[str, str] = {}
-    for p in sorted(code_dir.rglob("*")):
+    for p in sorted(target_dir.rglob("*")):
         if not p.is_file():
             continue
-        rel = str(p.relative_to(code_dir))
+        rel = str(p.relative_to(target_dir))
         if "__pycache__" in p.parts or p.name.startswith(".") or p.suffix in (".pyc", ".pyo"):
             continue
         entries[rel] = sha256_bytes(p.read_bytes())
@@ -136,6 +153,8 @@ def _load_or_run_shared_report(
     model_manifest_path: Path,
     donor_bank_path: Path | None,
     donor_bank_expected_sha256: str | None,
+    bm25_donor_bank_path: Path | None,
+    bm25_donor_bank_expected_sha256: str | None,
     build_donor_bank: bool,
     seed_llm_cache_path: Path | None,
     cache_dir: Path,
@@ -160,7 +179,7 @@ def _load_or_run_shared_report(
         if cached_report_path.exists():
             cached = json.loads(cached_report_path.read_text(encoding="utf-8"))
             cached_prov = cached.get("entrypoint_cache_provenance") or {}
-            # P1-E1: Cryptographically verify full input bindings on cache hit!
+            # P1-E1: Cryptographically verify full input + bundle + lock + protocol bindings on cache hit!
             if cached_prov.get("run_key") == run_key and cached_prov.get("full_input_digests") == full_input_digests:
                 return cached, True
 
@@ -172,6 +191,8 @@ def _load_or_run_shared_report(
             llm_cache_path=llm_cache_path,
             donor_bank_in_path=donor_bank_path,
             donor_bank_expected_sha256=donor_bank_expected_sha256,
+            bm25_donor_bank_in_path=bm25_donor_bank_path,
+            bm25_donor_bank_expected_sha256=bm25_donor_bank_expected_sha256,
             build_donor_bank=build_donor_bank,
             verify_model_hashes=True,
         )
@@ -201,6 +222,7 @@ def main() -> None:
     model_manifest_path = input_2 / "model_manifest.json"
     config_path = input_2 / "workload_config.json"
     donor_bank_candidate = input_2 / "frozen_d50_donor_bank.json"
+    bm25_donor_bank_candidate = input_2 / "frozen_d50_bm25_donor_bank.json"
     seed_llm_cache = input_2 / "llm_deterministic_cache.json"
 
     if not config_path.exists():
@@ -212,41 +234,56 @@ def main() -> None:
     n_plan = int(cfg["n_plan"])
     build_donor_bank = bool(cfg.get("build_donor_bank", False))
     donor_bank_expected_sha256 = cfg.get("donor_bank_expected_sha256")
+    bm25_donor_bank_expected_sha256 = cfg.get("bm25_donor_bank_expected_sha256")
     donor_bank_path = donor_bank_candidate if donor_bank_candidate.exists() else None
-    if not build_donor_bank and donor_bank_path is None:
-        raise FileNotFoundError(
-            "build_donor_bank is False (Cycle 2 / C400 mode), so frozen_d50_donor_bank.json is mandatory in input_2"
-        )
+    bm25_donor_bank_path = bm25_donor_bank_candidate if bm25_donor_bank_candidate.exists() else None
+    if not build_donor_bank:
+        if donor_bank_path is None or not donor_bank_expected_sha256:
+            raise FileNotFoundError(
+                "build_donor_bank is False (Cycle 2 / C400 mode): BOTH frozen_d50_donor_bank.json in input_2 "
+                "AND donor_bank_expected_sha256 in workload_config.json are mandatory"
+            )
+        if bm25_donor_bank_path is None or not bm25_donor_bank_expected_sha256:
+            raise FileNotFoundError(
+                "build_donor_bank is False (Cycle 2 / C400 mode): BOTH frozen_d50_bm25_donor_bank.json in input_2 "
+                "AND bm25_donor_bank_expected_sha256 in workload_config.json are mandatory"
+            )
 
-    corpus_bytes = corpus_path.read_bytes()
-    manifest_bytes = model_manifest_path.read_bytes()
-    corpus_hash = sha256_bytes(corpus_bytes)
-    manifest_hash = sha256_bytes(manifest_bytes)
-    config_hash = sha256_bytes(cfg_bytes)
-    donor_bank_hash = sha256_bytes(donor_bank_path.read_bytes()) if donor_bank_path else None
-    seed_cache_hash = sha256_bytes(seed_llm_cache.read_bytes()) if seed_llm_cache.exists() else None
-    code_digest_info = compute_full_code_dir_digest(CODE_DIR)
+    code_digest_info = compute_full_dir_digest(CODE_DIR)
+    input_1_digest_info = compute_full_dir_digest(input_1)
+    input_2_digest_info = compute_full_dir_digest(input_2)
+    req_lock_path = CODE_DIR.parent / "requirements.lock"
+    req_lock_sha256 = sha256_bytes(req_lock_path.read_bytes()) if req_lock_path.exists() else None
 
+    # P1-E1: Bind cache key to ALL code files, ALL input_1 + input_2 files (incl. protocol Markdown,
+    # manifest, config, donor banks, seed cache), dependency lock, and signed EF v2 bundle/run binding!
     full_input_digests = {
+        "execution_bundle_revision_id": str(binding["execution_bundle_revision_id"]),
+        "execution_bundle_revision_hash": str(binding["execution_bundle_revision_hash"]),
+        "run_manifest_hash": str(binding["run_manifest_hash"]),
+        "parser_profile_version": str(binding["parser_profile_version"]),
+        "parser_profile_hash": str(binding["parser_profile_hash"]),
+        "requirements_lock_sha256": req_lock_sha256,
         "code_dir_aggregate_sha256": code_digest_info["aggregate"],
         "code_files_sha256": code_digest_info["files"],
-        "corpus_sha256": corpus_hash,
-        "model_manifest_sha256": manifest_hash,
-        "workload_config_sha256": config_hash,
-        "donor_bank_sha256": donor_bank_hash,
-        "seed_llm_cache_sha256": seed_cache_hash,
+        "input_1_aggregate_sha256": input_1_digest_info["aggregate"],
+        "input_1_files_sha256": input_1_digest_info["files"],
+        "input_2_aggregate_sha256": input_2_digest_info["aggregate"],
+        "input_2_files_sha256": input_2_digest_info["files"],
         "n_plan": n_plan,
         "build_donor_bank": build_donor_bank,
     }
     run_key = hashlib.sha256(canonical_json(full_input_digests).encode("utf-8")).hexdigest()[:32]
 
-    # Shared cache scoped by FULL input + code + manifest + seed + config digest!
+    # Shared cache scoped by FULL input + code + bundle + lock + protocol + manifest + seed + config digest!
     shared_cache_root = Path(os.environ.get("WING2_SHARED_CACHE_DIR", str(CODE_DIR.parent / ".run_cache")))
     report, is_cache_replay = _load_or_run_shared_report(
         corpus_path=corpus_path,
         model_manifest_path=model_manifest_path,
         donor_bank_path=donor_bank_path,
         donor_bank_expected_sha256=donor_bank_expected_sha256,
+        bm25_donor_bank_path=bm25_donor_bank_path,
+        bm25_donor_bank_expected_sha256=bm25_donor_bank_expected_sha256,
         build_donor_bank=build_donor_bank,
         seed_llm_cache_path=seed_llm_cache if seed_llm_cache.exists() else None,
         cache_dir=shared_cache_root,
@@ -344,6 +381,7 @@ def main() -> None:
                 "exact_topk_wilson_95": arm_metrics["wilson_95"],
                 "strict_certified_prefix_rate": arm_metrics["strict_certified_prefix_rate"],
                 "full_list_L_zero_leakage_rate": arm_metrics["full_list_L_zero_leakage_rate"],
+                "non_empty_clean_delivery_rate": arm_metrics["non_empty_clean_delivery_rate"],
                 "zero_out_of_set_emission_rate": arm_metrics["zero_out_of_set_emission_rate"],
                 "top1_hit_rate": arm_metrics["top1_rate"],
                 "mean_reads": arm_metrics["mean_reads"],

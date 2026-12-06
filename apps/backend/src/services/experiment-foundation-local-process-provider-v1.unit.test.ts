@@ -749,6 +749,9 @@ test('wing2 entrypoint Python canonical_json matches TypeScript canonicalizeExpe
     g_large_fixed: 1e20,
     h_large_exp: 1e21,
     i_nested: [0.1, -0.000005, 0.30000000000000004, true, false, null, '中文 Δ_deploy'],
+    '\uE000': 'pua_bmp_after_surrogate_in_utf16',
+    '\u{10000}': 'astral_surrogate_before_e000_in_utf16',
+    '\uFFFD': 'replacement_char_last',
   };
   const tsCanonical = canonicalizeExperimentV2Json(vector);
   const pyOut = execFileSync(
@@ -762,6 +765,11 @@ test('wing2 entrypoint Python canonical_json matches TypeScript canonicalizeExpe
         'exec("from decimal import Decimal\\nimport json, math\\nfrom typing import Any\\n" + src[src.index("def format_ecmascript_number"):src.index("def sha256_bytes")], ns)',
         'vec = json.loads(sys.argv[1])',
         'print(ns["canonical_json"](vec), end="")',
+        'try:',
+        '    ns["canonical_json"]({"unsafe": 9007199254740993})',
+        '    raise SystemExit("unsafe_int_not_rejected")',
+        'except ValueError:',
+        '    pass',
       ].join('\n'),
       JSON.stringify(vector),
     ],
@@ -770,4 +778,8 @@ test('wing2 entrypoint Python canonical_json matches TypeScript canonicalizeExpe
   assert.equal(pyOut, tsCanonical);
   assert.equal(tsCanonical.includes('1e-05'), false);
   assert.equal(tsCanonical.includes('0.00001'), true);
+  assert.ok(
+    tsCanonical.indexOf('"\u{10000}"') < tsCanonical.indexOf('"\uE000"'),
+    'UTF-16 code unit ordering must place U+10000 (surrogate 0xD800) before U+E000',
+  );
 });

@@ -21,6 +21,7 @@ Verified benchmarks (strict < 1e-5 tolerance against published Shan & Wang 2013 
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import ctypes
 import fcntl
 import hashlib
@@ -31,6 +32,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from typing import Any
 
 import numpy as np
@@ -227,7 +229,7 @@ def get_or_build_sw_full_table(m: int, alpha: float = 0.05, precision: float = 1
         arr = np.full((m + 1, m + 1), np.nan, dtype=np.float64)
         ptr = arr.ctypes.data_as(ctypes.POINTER(ctypes.c_double))
         lib.sw_inductive_lower(m, -1, -1, alpha / 2.0, precision, ptr)
-        tmp_path = tbl_dir / f".tmp_{os.getpid()}_m{m}.npy"
+        tmp_path = tbl_dir / f".tmp_{os.getpid()}_{threading.get_ident()}_m{m}.npy"
         np.save(tmp_path, arr)
         os.replace(tmp_path, tbl_file)
         _FULL_TABLE_CACHE[key] = arr
@@ -386,23 +388,20 @@ def exact_multinomial_width_assurance(
     delta_true: float = 0.0,
     w_star: float = 0.08,
     alpha: float = 0.05,
-    use_sw_table_max_m: int = 200,
 ) -> dict:
-    """Compute EXACT multinomial probability P(half_width(CI(b, c, m)) <= w_star) with ZERO MC noise.
-
-    Uses full-simplex exact Shan-Wang (2013) table for m <= use_sw_table_max_m, and exact unconditional
-    boundary-verified Tango-score CI (or cached SW table if present) for larger m > use_sw_table_max_m
-    on all multinomial cells carrying mass >= 1e-10 (summing > 0.9999999 of total probability mass).
+    """Compute EXACT multinomial probability P(half_width(SW_CI(b, c, m)) <= w_star) with ZERO MC noise
+    and ZERO method switch across the entire planned range m <= 400!
+    Always sums over the full-simplex exact Shan-Wang (2013) inductive table (cached on disk in TMPDIR).
     """
+    if m <= 0 or m > 400:
+        raise ValueError(f"exact_multinomial_width_assurance supports 1 <= m <= 400; got m={m}")
     p10 = max(0.0, min(1.0, 0.5 * (discordance_s + delta_true)))
     p01 = max(0.0, min(1.0, 0.5 * (discordance_s - delta_true)))
     p_conc = max(0.0, 1.0 - p10 - p01)
-    # Normalize minor float drift
     tot_p = p10 + p01 + p_conc
     p10, p01, p_conc = p10 / tot_p, p01 / tot_p, p_conc / tot_p
 
     lf = gammaln(np.arange(m + 1, dtype=np.float64) + 1.0)
-    # Compute exact multinomial probabilities on the simplex
     xs, ys = np.where(np.add.outer(np.arange(m + 1), np.arange(m + 1)) <= m)
     ts = m - xs - ys
     valid = np.ones(len(xs), dtype=bool)
@@ -422,47 +421,17 @@ def exact_multinomial_width_assurance(
         lp = lp + tv * math.log(p_conc)
     probs = np.exp(lp)
 
-    # Filter significant support (>= 1e-10)
-    sig = probs >= 1e-10
-    xv, yv, tv, pv = xv[sig], yv[sig], tv[sig], probs[sig]
-    covered_mass = float(np.sum(pv))
-
-    use_sw = m <= use_sw_table_max_m
-    sw_tbl = get_or_build_sw_full_table(m, alpha=alpha, precision=1e-5) if use_sw else None
-
-    prob_ok = 0.0
-    sym_hw_cache: dict[tuple[int, int], float] = {}
-    # At m=200 across all 20,301 simplex cells, max |hw_exact - hw_tango_asym| = 0.0185 (shrinking O(1/m)).
-    # Using a conservative 0.035 safety band skips redundant C99 solves far from the w_star boundary with 0 error.
-    band = 0.035
-    for b_i, c_i, t_i, p_i in zip(xv, yv, tv, pv):
-        b_int, c_int, t_int = int(b_i), int(c_i), int(t_i)
-        if sw_tbl is not None:
-            lo = float(sw_tbl[b_int, t_int])
-            hi = -float(sw_tbl[c_int, t_int])
-            hw = 0.5 * (hi - lo)
-        else:
-            sym_key = (b_int, c_int) if b_int <= c_int else (c_int, b_int)
-            cached_hw = sym_hw_cache.get(sym_key)
-            if cached_hw is not None:
-                hw = cached_hw
-            else:
-                lo_a, hi_a = tango_score_ci(b_int, c_int, m, alpha=alpha)
-                hw_a = 0.5 * (hi_a - lo_a)
-                if hw_a <= w_star - band:
-                    hw = hw_a
-                elif hw_a >= w_star + band:
-                    hw = hw_a
-                else:
-                    lo, hi = exact_score_ordered_paired_ci(b_int, c_int, m, alpha=alpha)
-                    hw = 0.5 * (hi - lo)
-                sym_hw_cache[sym_key] = hw
-        if hw <= w_star + 1e-12:
-            prob_ok += float(p_i)
+    sw_tbl = get_or_build_sw_full_table(m, alpha=alpha, precision=1e-5)
+    # Vectorized exact lookup across the ENTIRE simplex (mass = 1.00000000!)
+    lo_arr = sw_tbl[xv, tv]
+    hi_arr = -sw_tbl[yv, tv]
+    hw_arr = 0.5 * (hi_arr - lo_arr)
+    prob_ok = float(np.sum(probs[hw_arr <= w_star + 1e-12]))
+    covered_mass = float(np.sum(probs))
 
     return {
         "m": m,
-        "ci_engine": "shan_wang_2013_exact_inductive" if use_sw else "exact_unconditional_tango_score_ordered",
+        "ci_engine": "shan_wang_2013_exact_inductive",
         "prob_half_width_le_w_star": round(min(1.0, max(0.0, prob_ok)), 6),
         "multinomial_mass_evaluated": round(covered_mass, 8),
     }
@@ -474,22 +443,70 @@ def plan_n_for_width_assurance(
     w_star: float = 0.08,
     assurance: float = 0.80,
     m_grid: tuple[int, ...] = (30, 50, 75, 100, 125, 150, 175, 200, 248, 300, 350, 400),
+    refine_exact_integer: bool = True,
 ) -> dict:
-    """Exact multinomial width-assurance planner using TRUE exact Shan-Wang (m<=200) & exact Tango (>200)."""
-    grid_results = []
-    chosen_m = None
+    """Exact multinomial width-assurance planner using 100% TRUE exact Shan-Wang (2013) inductive CIs
+    across ALL m <= 400 (ZERO method switch!), returning both coarse grid and exact first-passing integer."""
+    # Pre-warm native lib before parallel threads
+    _get_native_lib()
+    max_workers = max(1, min(8, os.cpu_count() or 4))
+
+    grid_results: list[dict] = []
+    first_passing_grid_m: int | None = None
+    prev_grid_m: int = 30
+
     for m in m_grid:
         row = exact_multinomial_width_assurance(m, discordance_s, delta_true=delta_true, w_star=w_star)
         grid_results.append(row)
-        if chosen_m is None and row["prob_half_width_le_w_star"] >= assurance:
-            chosen_m = m
+        if first_passing_grid_m is None:
+            if row["prob_half_width_le_w_star"] >= assurance:
+                first_passing_grid_m = m
+                break
+            prev_grid_m = m
+
+    first_passing_integer_m: int | None = first_passing_grid_m
+    achieved_assurance: float | None = (
+        grid_results[-1]["prob_half_width_le_w_star"] if first_passing_grid_m is not None else None
+    )
+    integer_refinement: list[dict] = []
+    if refine_exact_integer and first_passing_grid_m is not None and first_passing_grid_m > prev_grid_m + 1:
+        # Evaluate refinement integers in small parallel batches across CPU cores (GIL released in C)
+        cands = list(range(prev_grid_m + 1, first_passing_grid_m))
+        batch_size = max_workers
+        for start in range(0, len(cands), batch_size):
+            batch = cands[start : start + batch_size]
+            with ThreadPoolExecutor(max_workers=len(batch)) as pool:
+                batch_rows = list(
+                    pool.map(
+                        lambda cm: exact_multinomial_width_assurance(
+                            cm, discordance_s, delta_true=delta_true, w_star=w_star
+                        ),
+                        batch,
+                    )
+                )
+            hit = False
+            for r_int in batch_rows:
+                integer_refinement.append(r_int)
+                if r_int["prob_half_width_le_w_star"] >= assurance:
+                    first_passing_integer_m = r_int["m"]
+                    achieved_assurance = r_int["prob_half_width_le_w_star"]
+                    hit = True
+                    break
+            if hit:
+                break
+
     return {
+        "ci_engine": "shan_wang_2013_exact_inductive",
         "discordance_s": round(discordance_s, 6),
         "delta_true": round(delta_true, 6),
         "w_star": w_star,
         "target_assurance": assurance,
-        "recommended_n_plan": chosen_m,
+        "first_passing_grid_m": first_passing_grid_m,
+        "first_passing_integer_n_plan": first_passing_integer_m,
+        "recommended_n_plan": first_passing_integer_m,
+        "achieved_assurance": achieved_assurance,
         "grid": grid_results,
+        "integer_refinement": integer_refinement,
     }
 
 
@@ -589,10 +606,16 @@ def run_benchmark_self_test() -> None:
         assert (b == c and lo < 0.0 < hi) or (b == m and c == 0 and 0.9 < lo < 1.0 and hi == 1.0)
         print(f"  [m={m}, b={b}, c={c}] SW=[{lo:+.6f}, {hi:+.6f}] | Tango_exact={r['exact_tango_score_ci_95']}")
 
-    # Verify exact multinomial width assurance sensitivity at m=248
+    # Verify exact multinomial width assurance sensitivity at m=248 (pure native SW, zero Tango switch!)
     for s_val in (0.165, 0.25, 0.35, 0.40):
-        ass = exact_multinomial_width_assurance(248, s_val, delta_true=0.0, w_star=0.08, use_sw_table_max_m=150)
-        print(f"  [Exact multinomial assurance m=248, s={s_val:.3f}] prob(hw<=0.08)={ass['prob_half_width_le_w_star']:.4f}")
+        ass = exact_multinomial_width_assurance(248, s_val, delta_true=0.0, w_star=0.08)
+        assert ass["ci_engine"] == "shan_wang_2013_exact_inductive", ass
+        print(f"  [Exact SW multinomial assurance m=248, s={s_val:.3f}] prob(hw<=0.08)={ass['prob_half_width_le_w_star']:.6f}")
+        if abs(s_val - 0.35) < 1e-9:
+            assert abs(ass["prob_half_width_le_w_star"] - 0.633382) < 0.002, ass
+    p_cons = plan_n_for_width_assurance(discordance_s=3 / 23 + 0.10, delta_true=0.0, w_star=0.08, assurance=0.80)
+    assert p_cons["recommended_n_plan"] == 180, p_cons
+    print(f"  [Exact integer SW planner conservative s=3/23+0.10] n_plan={p_cons['recommended_n_plan']} (assurance={p_cons['achieved_assurance']:.6f})")
     print("=== ALL EXACT SHAN-WANG CI & COUNTEREXAMPLE TESTS PASSED ===")
 
 

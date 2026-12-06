@@ -116,6 +116,44 @@ SAFETY_FRAME_RE = re.compile(
     r"side\s+effects?|toxicity|toxicities|complications?|serious\s+adverse)\b",
     re.I,
 )
+POSTPRANDIAL_STATE_RE = re.compile(
+    r"\b(?:postprandial|post[- ]?meal|after\s+(?:a\s+)?(?:meal|eating|breakfast|lunch|dinner)|"
+    r"oral\s+glucose\s+tolerance|ogtt)\b",
+    re.I,
+)
+FASTING_STATE_RE = re.compile(
+    r"\b(?:fasting|fasted|overnight\s+fast)\b",
+    re.I,
+)
+
+
+def validate_locked_corpus(corpus: dict) -> int:
+    """E4: Require explicit fixed_cohort_size + locked_pmcids, exact identity reconciliation, and
+    defense-in-depth strict CC-BY license verification on every non-quarantined paper."""
+    if "fixed_cohort_size" not in corpus or "locked_pmcids" not in corpus:
+        raise ValueError("Corpus JSON MUST explicitly declare both 'fixed_cohort_size' and 'locked_pmcids'")
+    fixed_n = int(corpus["fixed_cohort_size"])
+    locked_ids = corpus["locked_pmcids"]
+    if not isinstance(locked_ids, list) or len(locked_ids) != fixed_n or len(set(locked_ids)) != fixed_n:
+        raise ValueError(
+            f"Invalid locked_pmcids: expected {fixed_n} unique PMCIDs, got len="
+            f"{len(locked_ids) if isinstance(locked_ids, list) else type(locked_ids)}"
+        )
+    papers = corpus.get("papers") or []
+    paper_ids = [p["pmcid"] for p in papers]
+    if len(paper_ids) != fixed_n or len(set(paper_ids)) != fixed_n or set(paper_ids) != set(locked_ids):
+        missing = sorted(set(locked_ids) - set(paper_ids))[:5]
+        extra = sorted(set(paper_ids) - set(locked_ids))[:5]
+        raise ValueError(
+            f"Corpus PMCID identity reconciliation failed (len={len(paper_ids)}, fixed_n={fixed_n}, "
+            f"missing_sample={missing}, extra_sample={extra})"
+        )
+    for p in papers:
+        if p.get("record_status", "parsed_cc_by_ok") == "parsed_cc_by_ok":
+            lic = p.get("license") or {}
+            if lic.get("is_strict_cc_by") is not True:
+                raise ValueError(f"Non-CC-BY paper bypassed quarantine in corpus: {p['pmcid']} ({lic})")
+    return fixed_n
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -342,6 +380,17 @@ def build_table_structured_chunks(unit: dict, bge_tok: FrozenBgeTokenizer) -> li
     # Cap prefix to at most 220 BGE tokens so every chunk always fits substantial body rows
     prefix_str, _ = bge_tok.truncate_to_tokens(raw_prefix, 220) if raw_prefix else ("", 2)
 
+    # P1-S5: Derive returned caption_title STRICTLY from the truncated, token-charged prefix_str
+    # (ZERO uncharged side metadata beyond the 220-token prefix cap may ever reach the verifier!).
+    returned_caption_title = ""
+    if tz.get("caption_title") and prefix_str.startswith("Title: "):
+        title_part = prefix_str[len("Title: ") :]
+        for sep in (" | Caption: ", " | Headers: "):
+            if sep in title_part:
+                title_part = title_part.split(sep, 1)[0]
+                break
+        returned_caption_title = title_part.strip()
+
     body_rows = [r["row_text"].strip() for r in (tz.get("body_rows") or []) if r.get("row_text", "").strip()]
     foot_str = f"Footnote: {tz['table_foot'].strip()}" if tz.get("table_foot", "").strip() else ""
 
@@ -412,6 +461,10 @@ def build_table_structured_chunks(unit: dict, bge_tok: FrozenBgeTokenizer) -> li
         cid = f"{unit['uid']}#c{c_idx}"
         n_tok = bge_tok.count_tokens(full_t, True)
         assert n_tok <= MAX_READ_TOKENS, f"Table chunk {cid} exceeded {MAX_READ_TOKENS} BGE tokens: {n_tok}"
+        if returned_caption_title:
+            assert returned_caption_title in prim_t and returned_caption_title in full_t, (
+                f"Uncharged caption metadata leaked in {cid}"
+            )
         parser_mod.assert_zero_stream_leaks({cid: full_t, f"{cid}:prim": prim_t}, context_id=cid)
         chunks.append(
             {
@@ -421,7 +474,7 @@ def build_table_structured_chunks(unit: dict, bge_tok: FrozenBgeTokenizer) -> li
                 "total_chunks_for_unit": len(raw_chunks),
                 "kind": "table",
                 "representation": "structured_Td_star",
-                "caption_title": tz.get("caption_title", ""),
+                "caption_title": returned_caption_title,
                 "text": full_t,
                 "primary_text": prim_t,
                 "bge_tokens": n_tok,
@@ -618,29 +671,45 @@ STRICT_VERIFIER_SYSTEM = (
     "a safety q_0 aligns with adverse-event/safety/toxicity tables.\n"
     "- NOT ALIGNED (false): an efficacy/outcome q_0 against a PURE baseline-demographics table (no "
     "outcome evaluation), OR a baseline-demographics q_0 against a pure before/after test / efficacy / "
-    "adverse-events table, OR a table on an unrelated construct.\n"
+    "adverse-events table, OR a distinct physiological/temporal state mismatch (e.g., q_0 asks for "
+    "postprandial/post-meal responses while the table reports only fasting measurements, or vice versa), "
+    "OR a table on an unrelated construct.\n"
     "Also copy ONE exact VERBATIM substring (>= 25 chars) from the masked Results anchor supplying "
     "a concrete novel clinical qualifier (metric, subgroup, test, arm, or outcome detail) NOT already "
     "in q_0 that links to the gold target table(s). Return ONLY valid JSON with NO Table/Figure numbers."
 )
 
 
-def _check_baseline_vs_outcome_contradiction(q0: str, authored_frame: str, gold_caps: list[str]) -> bool:
-    """Deterministic guard blocking false admissions like PMC11356300 (baseline q0 vs Wilcoxon table)
-    and efficacy q0 vs pure baseline-demographics table."""
+def _check_baseline_vs_outcome_contradiction(q0: str, authored_frame: str, gold_caps: list[str]) -> str | None:
+    """Deterministic guard blocking false admissions such as PMC11356300 (baseline q0 vs Wilcoxon table),
+    efficacy q0 vs pure baseline-demographics table, and physiological/metabolic state contradictions
+    such as PMC11926029 (postprandial q0 vs fasting-only measurements table)."""
+    # 1. Physiological/metabolic state contradiction (postprandial vs fasting)
+    q_postprandial = bool(POSTPRANDIAL_STATE_RE.search(q0))
+    q_fasting = bool(FASTING_STATE_RE.search(q0))
+    if q_postprandial and not q_fasting:
+        for cap in gold_caps:
+            if FASTING_STATE_RE.search(cap) and not POSTPRANDIAL_STATE_RE.search(cap):
+                return "metabolic_state_contradiction_postprandial_vs_fasting"
+    if q_fasting and not q_postprandial:
+        for cap in gold_caps:
+            if POSTPRANDIAL_STATE_RE.search(cap) and not FASTING_STATE_RE.search(cap):
+                return "metabolic_state_contradiction_fasting_vs_postprandial"
+
+    # 2. Baseline-demographics vs statistical-test / efficacy-outcome contradiction
     q_is_baseline = authored_frame == "baseline_characteristics" or bool(BASELINE_FRAME_RE.search(q0))
     if q_is_baseline:
         for cap in gold_caps:
             if STAT_TEST_OR_OUTCOME_ONLY_RE.search(cap) and not BASELINE_FRAME_RE.search(cap):
-                return True
-        return False
+                return "baseline_outcome_contradiction"
+        return None
     if authored_frame == "efficacy_outcomes":
         for cap in gold_caps:
             if BASELINE_FRAME_RE.search(cap) and not STAT_TEST_OR_OUTCOME_ONLY_RE.search(cap):
                 # Reject pure baseline demographics table when q0 asks specifically for efficacy outcomes
                 if not re.search(r"\b(?:outcome|efficacy|effect|change|post|follow|score|rate|pain|survival|response|titer)\b", cap, re.I):
-                    return True
-    return False
+                    return "baseline_outcome_contradiction"
+    return None
 
 
 def _normalize_span_text(text: str) -> str:
@@ -652,18 +721,10 @@ def _normalize_span_text(text: str) -> str:
 
 
 def _verify_verbatim_span(span: str, anchor_masked: str) -> bool:
+    """P1-S4: Strict FULL normalized verbatim substring match (NO partial 5-word subsequence fallback!)."""
     s_norm = _normalize_span_text(span)
     a_norm = _normalize_span_text(anchor_masked)
-    if len(s_norm) >= 20 and s_norm in a_norm:
-        return True
-    # Also accept if a contiguous >=5-word core subsequence of span matches verbatim in anchor
-    words = s_norm.split()
-    if len(words) >= 5:
-        for i in range(len(words) - 4):
-            sub = " ".join(words[i : i + 5])
-            if len(sub) >= 20 and sub in a_norm:
-                return True
-    return False
+    return len(s_norm) >= 20 and s_norm in a_norm
 
 
 def _extract_gold_anchor_atoms_for_s_star(anchor_span: str, bridge: str, q0: str) -> list[str]:
@@ -832,9 +893,9 @@ def author_and_verify_blinded_q0(
                     }
                 )
 
-            # Fast deterministic contradiction skip (saves an LLM call when efficacy q0 hits pure Table 1 baseline)
-            contradiction_blocked = _check_baseline_vs_outcome_contradiction(q0, authored_frame, gold_caps)
-            if contradiction_blocked:
+            # Fast deterministic contradiction skip (baseline vs outcome, postprandial vs fasting)
+            contradiction_reason = _check_baseline_vs_outcome_contradiction(q0, authored_frame, gold_caps)
+            if contradiction_reason is not None:
                 eval_obj = {
                     "anchor_uid": ca_uid,
                     "target_uids": ca_targets,
@@ -842,7 +903,7 @@ def author_and_verify_blinded_q0(
                     "gate_pool_size": ca["gate_pool_size"],
                     "all_targets_aligned": False,
                     "per_target_alignment": [
-                        {"uid": tid, "aligned": False, "justification": "deterministic_baseline_vs_outcome_contradiction"}
+                        {"uid": tid, "aligned": False, "justification": f"deterministic_{contradiction_reason}"}
                         for tid in ca_targets
                     ],
                     "gold_frame": "baseline_characteristics" if authored_frame == "efficacy_outcomes" else "efficacy_outcomes",
@@ -853,7 +914,7 @@ def author_and_verify_blinded_q0(
                     "bridge_grounded_in_span": False,
                     "bridge_grounded_in_gold": False,
                     "has_unmaterialized_qualifier": False,
-                    "rejection_reasons": ["baseline_outcome_contradiction"],
+                    "rejection_reasons": [contradiction_reason],
                     "admitted": False,
                 }
                 audit_trail.append({"anchor_uid": ca_uid, "target_uids": ca_targets, "admitted": False, "reasons": eval_obj["rejection_reasons"]})
@@ -888,7 +949,7 @@ def author_and_verify_blinded_q0(
                 "}"
             )
             ver_res = llm.call_json(
-                role_tag=f"strict_verifier_v3:{pmcid}:{ca_uid}",
+                role_tag=f"strict_verifier_v4:{pmcid}:{ca_uid}",
                 system_prompt=STRICT_VERIFIER_SYSTEM,
                 user_prompt=ver_prompt,
                 max_tokens=340,
@@ -1116,10 +1177,9 @@ def extract_apriori_anchor_atoms(anchor_masked_text: str) -> dict:
 
 def evaluate_gate1a_corpus(corpus: dict, output_dir: pathlib.Path) -> dict:
     """Run strictly non-circular Gate 1A with durable on-disk pre-join prediction commitment
-    and fixed cohort denominator N preservation!"""
+    and fixed cohort denominator N + locked PMCID identity reconciliation!"""
+    fixed_n = validate_locked_corpus(corpus)
     papers = corpus["papers"]
-    fixed_n = int(corpus.get("fixed_cohort_size", len(papers)))
-    assert len(papers) == fixed_n, f"Fixed denominator mismatch: len(papers)={len(papers)} != fixed_cohort_size={fixed_n}"
 
     # === STEP A: PRE-JOIN COMMITMENT (ZERO ACCESS TO asel["target_uids"]!) ===
     apriori_records: list[dict] = []
@@ -1598,7 +1658,9 @@ def _evaluate_delivery_metrics(
     return {
         "ordered_prefix_hit": int(ordered_prefix_hit),
         "strict_certified_prefix_hit": int(strict_certified_prefix_hit),
-        "full_list_L_zero_leakage": bool(non_empty_clean_delivery),
+        # P0-2: Registered definition all(d in P* for d in L) (true for empty list L=[])
+        "full_list_L_zero_leakage": bool(zero_out_of_set_emission),
+        "non_empty_clean_delivery": bool(non_empty_clean_delivery),
         "zero_out_of_set_emission": bool(zero_out_of_set_emission),
         "clean_abstention": bool(clean_abstention),
         "offending_leak_uids": offending_leak_uids,
@@ -1930,6 +1992,7 @@ def evaluate_gate1b_for_engine(
         p_star = _ordered_gold_prefix(gold_set, frozen_c_d, K_OUT_DEPLOY)
 
         # Optional flat table chunks (T_d_hat) for 2x2 Dual-Track matrix on primary encoder
+        # P1-S8: Flat-table track keeps the paper's EXACT SAME frozen_c_d and ordered gold prefix p_star!
         flat_bundle: dict | None = None
         if run_dual_track_matrix:
             flat_chunks: list[dict] = []
@@ -1938,14 +2001,10 @@ def evaluate_gate1b_for_engine(
             flat_texts = [c["text"] for c in flat_chunks]
             flat_index = engine.encode_docs(flat_texts)
             flat_q0_scores = engine.score_query(q0, flat_index, len(flat_chunks))
-            flat_c_d = _compute_frozen_table_scores(table_uids, flat_chunks, flat_q0_scores)
-            flat_p_star = _ordered_gold_prefix(gold_set, flat_c_d, K_OUT_DEPLOY)
             flat_bundle = {
                 "table_chunks": flat_chunks,
                 "table_index": flat_index,
                 "q0_chunk_scores": flat_q0_scores,
-                "frozen_c_d": flat_c_d,
-                "p_star": flat_p_star,
             }
 
         # Natural Hop-1 Read (Read #1 of B_read=4): top-1 narrative chunk (<=512 BGE tokens!)
@@ -2201,14 +2260,15 @@ def evaluate_gate1b_for_engine(
                 sigma_q_label="oracle_frozen_S_star",
             )
             # (S*, T_d_hat): independently frozen gold span/bridge + flat unzoned table chunks
+            # Evaluated against the paper's EXACT SAME frozen_c_d and p_star (P1-S8)!
             dual_track["S_star_Td_hat"] = execute_spec_arm(
                 spec=s_star,
                 hop1_chunk=row["gold_anchor_chunk"],
                 table_chunks=fb["table_chunks"],
                 table_index=fb["table_index"],
                 q0_chunk_scores=fb["q0_chunk_scores"],
-                frozen_c_d=fb["frozen_c_d"],
-                p_star=fb["p_star"],
+                frozen_c_d=frozen_c_d,
+                p_star=p_star,
                 gold_set=gold_set,
                 q0=q0,
                 q0_contract=q0_contract,
@@ -2231,14 +2291,15 @@ def evaluate_gate1b_for_engine(
                 sigma_q_label="natural_S_hat_structured_Td",
             )
             # (S_hat, T_d_hat): natural self-extracted frontier + flat unzoned table chunks
+            # Evaluated against the paper's EXACT SAME frozen_c_d and p_star (P1-S8)!
             dual_track["S_hat_Td_hat"] = execute_spec_arm(
                 spec=arm1_raw,
                 hop1_chunk=row["hop1_chunk"],
                 table_chunks=fb["table_chunks"],
                 table_index=fb["table_index"],
                 q0_chunk_scores=fb["q0_chunk_scores"],
-                frozen_c_d=fb["frozen_c_d"],
-                p_star=fb["p_star"],
+                frozen_c_d=frozen_c_d,
+                p_star=p_star,
                 gold_set=gold_set,
                 q0=q0,
                 q0_contract=q0_contract,
@@ -2283,7 +2344,8 @@ def evaluate_gate1b_for_engine(
         recs = [accessor(r) for r in items]
         hits = sum(x["ordered_prefix_hit"] for x in recs)
         strict_hits = sum(x["strict_certified_prefix_hit"] for x in recs)
-        clean_nonempty = sum(1 for x in recs if x["full_list_L_zero_leakage"])
+        zero_leak_all = sum(1 for x in recs if x["full_list_L_zero_leakage"])
+        clean_nonempty = sum(1 for x in recs if x["non_empty_clean_delivery"])
         zero_oos = sum(1 for x in recs if x["zero_out_of_set_emission"])
         abstained = sum(1 for x in recs if x["clean_abstention"])
         addr_only = sum(x["addressing_only_ordered_prefix_hit"] for x in recs)
@@ -2301,8 +2363,10 @@ def evaluate_gate1b_for_engine(
             "strict_certified_prefix_hits": strict_hits,
             "strict_certified_prefix_rate": round(strict_hits / n, 6) if n else 0.0,
             "strict_certified_prefix_wilson_95": [round(v, 6) for v in stats_mod.wilson_ci(strict_hits, n)],
-            "full_list_L_zero_leakage_count": clean_nonempty,
-            "full_list_L_zero_leakage_rate": round(clean_nonempty / n, 6) if n else 0.0,
+            "full_list_L_zero_leakage_count": zero_leak_all,
+            "full_list_L_zero_leakage_rate": round(zero_leak_all / n, 6) if n else 0.0,
+            "non_empty_clean_delivery_count": clean_nonempty,
+            "non_empty_clean_delivery_rate": round(clean_nonempty / n, 6) if n else 0.0,
             "zero_out_of_set_emission_count": zero_oos,
             "zero_out_of_set_emission_rate": round(zero_oos / n, 6) if n else 0.0,
             "clean_abstention_count": abstained,
@@ -2521,52 +2585,60 @@ def run_independent_r_axis_experiment(
                 narr_ranked: list[tuple[dict, float]],
                 initial_spec: dict | None,
             ) -> dict:
-                """IDENTICAL certificate-first reread protocol for BOTH U and M!
+                """IDENTICAL certificate-first reread protocol for BOTH U and M with STRICT physical
+                extra-read budget <= r_cap (P1-S7)!
                 1. Base step (r=0): read top-k_out table chunks using starting query; certify returned chunks.
-                2. If NOT certified AND r_cap > 0: sequentially read up to r_cap extra narrative chunks,
-                   extract frontier, re-address top-k_out table chunks, and STOP EARLY as soon as at
-                   least one read table's RETURNED CHUNK passes the shared post-read certificate gate!
+                2. If NOT certified AND remaining_extra > 0: sequentially spend remaining_extra across
+                   extra narrative chunks AND newly read distinct table chunks (NEVER exceeding r_cap
+                   total extra physical reads!), re-verifying already-read chunks at zero extra read cost,
+                   and STOP EARLY as soon as at least one read table passes the shared certificate gate!
                 Every distinct chunk read (narrative or table) is charged ONCE with its exact BGE tokens.
                 """
                 seen_table_chunks: dict[str, dict] = {}
                 extra_narr_chunks: list[dict] = []
 
-                def read_tables_under(spec: dict | None) -> tuple[list[dict], dict]:
+                def score_tables_under(spec: dict | None) -> np.ndarray:
                     if spec and spec.get("evidence_supported"):
                         q_f = " ".join([spec.get("search_query", "")] + (spec.get("key_facets") or [])).strip()
                         f_arr = engine.score_query(q_f, table_index, len(table_chunks))
-                        addr = 0.65 * f_arr + 0.35 * tq_scores
-                    else:
-                        addr = tq_scores
-                    step_chunks = _address_table_chunks(
-                        table_chunks=table_chunks,
-                        addr_scores=addr,
-                        max_chunk_reads=min(K_OUT_DEPLOY, len(table_chunks)),
-                    )
-                    for ch in step_chunks:
-                        seen_table_chunks[ch["chunk_id"]] = ch
-                    all_read_t = list(seen_table_chunks.values())
-                    sel = _shared_terminal_select(
-                        read_chunks=all_read_t,
+                        return 0.65 * f_arr + 0.35 * tq_scores
+                    return tq_scores
+
+                def select_from_seen(spec: dict | None) -> tuple[list[dict], dict]:
+                    all_read_t_now = list(seen_table_chunks.values())
+                    sel_now = _shared_terminal_select(
+                        read_chunks=all_read_t_now,
                         frozen_c_d=frozen_c_d,
                         q0=q_start,
                         q0_contract=q_contract,
                         active_spec=spec,
                         k_out=K_OUT_DEPLOY,
                     )
-                    return all_read_t, sel
+                    return all_read_t_now, sel_now
 
                 active_spec = initial_spec
-                all_read_t, sel = read_tables_under(active_spec)
+                base_chunks = _address_table_chunks(
+                    table_chunks=table_chunks,
+                    addr_scores=score_tables_under(active_spec),
+                    max_chunk_reads=min(K_OUT_DEPLOY, len(table_chunks)),
+                )
+                for ch in base_chunks:
+                    seen_table_chunks[ch["chunk_id"]] = ch
+                base_reads = len(seen_table_chunks)
+                all_read_t, sel = select_from_seen(active_spec)
 
-                # Certificate-first reread loop: runs identically for BOTH U and M if not yet certified!
-                if not sel["certified_table_uids"] and r_cap > 0:
+                # Certificate-first reread loop: runs identically for BOTH U and M under strict physical extra budget!
+                remaining_extra = r_cap
+                if not sel["certified_table_uids"] and remaining_extra > 0:
                     acquired_queries: list[str] = [initial_spec["search_query"]] if (initial_spec and initial_spec.get("search_query")) else []
                     acquired_facets: list[str] = list(initial_spec["key_facets"]) if (initial_spec and initial_spec.get("key_facets")) else []
                     active_frame = initial_spec.get("target_frame_type", "other") if initial_spec else "other"
 
-                    for ch, _ in narr_ranked[: min(r_cap, len(narr_ranked))]:
+                    for ch, _ in narr_ranked:
+                        if remaining_extra <= 0:
+                            break
                         extra_narr_chunks.append(ch)
+                        remaining_extra -= 1
                         fr = extract_frontier_with_llm(llm, pmcid, ch["chunk_id"], q_start, ch["text"])
                         if fr.get("evidence_supported"):
                             if fr["search_query"]:
@@ -2581,7 +2653,18 @@ def run_independent_r_axis_experiment(
                                 "target_frame_type": active_frame,
                                 "evidence_supported": True,
                             }
-                            all_read_t, sel = read_tables_under(active_spec)
+                            if remaining_extra > 0:
+                                ranked_t = _deterministic_rank_chunks(table_chunks, score_tables_under(active_spec))
+                                added_this_step = 0
+                                for t_ch, _ in ranked_t:
+                                    if t_ch["chunk_id"] in seen_table_chunks:
+                                        continue
+                                    seen_table_chunks[t_ch["chunk_id"]] = t_ch
+                                    remaining_extra -= 1
+                                    added_this_step += 1
+                                    if added_this_step >= K_OUT_DEPLOY or remaining_extra <= 0:
+                                        break
+                            all_read_t, sel = select_from_seen(active_spec)
                             # True certificate-first stop: a RETURNED TABLE CHUNK passed verification!
                             if sel["certified_table_uids"]:
                                 break
@@ -2602,8 +2685,12 @@ def run_independent_r_axis_experiment(
                     delivered_L=sel["delivered_L"],
                     q0=q_start,
                 )
-                extra_used = len(extra_narr_chunks)
-                tot_reads = len(all_read_t) + extra_used
+                extra_narr_reads = len(extra_narr_chunks)
+                extra_table_reads = len(all_read_t) - base_reads
+                extra_used = extra_narr_reads + extra_table_reads
+                tot_reads = len(all_read_t) + extra_narr_reads
+                assert extra_used <= r_cap, f"Stage 5 physical extra-read budget exceeded: {extra_used} > {r_cap}"
+                assert tot_reads == base_reads + extra_used, f"Read accounting mismatch: {tot_reads} != {base_reads} + {extra_used}"
                 tot_toks = sum(c["bge_tokens"] for c in all_read_t) + sum(c["bge_tokens"] for c in extra_narr_chunks)
                 sigma_q = (
                     "prematerialized_zero_extra"
@@ -2622,6 +2709,9 @@ def run_independent_r_axis_experiment(
                     "certified_table_uids": sel["certified_table_uids"],
                     "extra_narrative_chunk_ids": [c["chunk_id"] for c in extra_narr_chunks],
                     "read_table_chunk_ids": [c["chunk_id"] for c in all_read_t],
+                    "base_table_reads": base_reads,
+                    "extra_narrative_reads": extra_narr_reads,
+                    "extra_table_reads": extra_table_reads,
                     "actual_extra_reads": extra_used,
                     "actual_total_reads": tot_reads,
                     "returned_bge_tokens": tot_toks,
@@ -2652,7 +2742,8 @@ def run_independent_r_axis_experiment(
         def summarize_cond(traces: list[dict]) -> dict:
             ord_hits = sum(t["ordered_prefix_hit"] for t in traces)
             strict_hits = sum(t["strict_certified_prefix_hit"] for t in traces)
-            clean_ne = sum(1 for t in traces if t["full_list_L_zero_leakage"])
+            zero_leak_all = sum(1 for t in traces if t["full_list_L_zero_leakage"])
+            clean_ne = sum(1 for t in traces if t["non_empty_clean_delivery"])
             zero_oos = sum(1 for t in traces if t["zero_out_of_set_emission"])
             ord_ci = stats_mod.wilson_ci(ord_hits, m_cnt)
             strict_ci = stats_mod.wilson_ci(strict_hits, m_cnt)
@@ -2671,7 +2762,8 @@ def run_independent_r_axis_experiment(
                 "strict_certified_prefix_wilson_95": [round(x, 6) for x in strict_ci],
                 "strict_clears_r_min_point": (strict_hits / m_cnt) >= R_MIN_THRESHOLD if m_cnt else False,
                 "strict_clears_r_min_wilson_lower": strict_ci[0] >= R_MIN_THRESHOLD if m_cnt else False,
-                "full_list_L_zero_leakage_rate": round(clean_ne / m_cnt, 6) if m_cnt else 0.0,
+                "full_list_L_zero_leakage_rate": round(zero_leak_all / m_cnt, 6) if m_cnt else 0.0,
+                "non_empty_clean_delivery_rate": round(clean_ne / m_cnt, 6) if m_cnt else 0.0,
                 "zero_out_of_set_emission_rate": round(zero_oos / m_cnt, 6) if m_cnt else 0.0,
                 "actual_extra_reads_mean": round(float(np.mean(extras)), 3) if extras else 0.0,
                 "actual_extra_reads_max": max(extras) if extras else 0,
@@ -2756,13 +2848,25 @@ def run_full_wing2_pipeline(
     llm_cache_path: pathlib.Path | None = None,
     donor_bank_in_path: pathlib.Path | None = None,
     donor_bank_expected_sha256: str | None = None,
+    bm25_donor_bank_in_path: pathlib.Path | None = None,
+    bm25_donor_bank_expected_sha256: str | None = None,
     build_donor_bank: bool = False,
     verify_model_hashes: bool = True,
 ) -> dict:
     if n_plan <= 0:
         raise ValueError(f"Explicit positive n_plan is required; got {n_plan}")
-    if not build_donor_bank and donor_bank_in_path is None:
-        raise ValueError("Cycle 2 / non-builder runs MUST pass explicit --donor-bank (never silently build from test cohort!)")
+    # P1-S6: In Cycle 2 / non-builder mode, BOTH frozen D50 donor banks AND their expected SHA-256 digests are MANDATORY!
+    if not build_donor_bank:
+        if donor_bank_in_path is None or not donor_bank_expected_sha256:
+            raise ValueError(
+                "Cycle 2 / non-builder runs MUST pass BOTH --donor-bank and --donor-bank-sha256 "
+                "(never silently build or skip digest verification on test cohort!)"
+            )
+        if bm25_donor_bank_in_path is None or not bm25_donor_bank_expected_sha256:
+            raise ValueError(
+                "Cycle 2 / non-builder runs MUST pass BOTH --bm25-donor-bank and --bm25-donor-bank-sha256 "
+                "(BM25 must also consume a D50-frozen lexical donor bank in Cycle 2!)"
+            )
 
     t0 = time.time()
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -2774,14 +2878,14 @@ def run_full_wing2_pipeline(
     corpus_bytes = corpus_path.read_bytes()
     corpus_sha256 = sha256_bytes(corpus_bytes)
     corpus = json.loads(corpus_bytes.decode("utf-8"))
-    fixed_n = int(corpus.get("fixed_cohort_size", len(corpus["papers"])))
+    fixed_n = validate_locked_corpus(corpus)
     print(
-        f"[Wing 2 Pipeline v2] Loaded {len(corpus['papers'])}/{fixed_n} papers from {corpus_path.name} "
+        f"[Wing 2 Pipeline v2] Loaded {len(corpus['papers'])}/{fixed_n} locked papers from {corpus_path.name} "
         f"({corpus_sha256[:19]}...) | BGE tok verified ({bge_tok.tokenizer_sha256[:12]}...)",
         flush=True,
     )
 
-    # Load and cryptographically verify donor bank if supplied
+    # Load and cryptographically verify frozen donor banks if supplied
     frozen_donor_bank: list[dict] | None = None
     donor_bank_sha256: str | None = None
     if donor_bank_in_path is not None:
@@ -2790,6 +2894,15 @@ def run_full_wing2_pipeline(
         if donor_bank_expected_sha256 and donor_bank_sha256 != donor_bank_expected_sha256:
             raise RuntimeError(f"Donor bank digest mismatch: {donor_bank_sha256} != {donor_bank_expected_sha256}")
         frozen_donor_bank = json.loads(db_bytes.decode("utf-8"))
+
+    frozen_bm25_donor_bank: list[dict] | None = None
+    bm25_donor_bank_sha256: str | None = None
+    if bm25_donor_bank_in_path is not None:
+        bdb_bytes = bm25_donor_bank_in_path.read_bytes()
+        bm25_donor_bank_sha256 = sha256_bytes(bdb_bytes)
+        if bm25_donor_bank_expected_sha256 and bm25_donor_bank_sha256 != bm25_donor_bank_expected_sha256:
+            raise RuntimeError(f"BM25 donor bank digest mismatch: {bm25_donor_bank_sha256} != {bm25_donor_bank_expected_sha256}")
+        frozen_bm25_donor_bank = json.loads(bdb_bytes.decode("utf-8"))
 
     # Stage 2: Gate 1A (deterministic, disk-persisted pre-join predictions BEFORE opening gold!)
     print("[Stage 2] Running non-circular Gate 1A 5-rule compatibility with disk pre-join commitment...", flush=True)
@@ -2861,16 +2974,21 @@ def run_full_wing2_pipeline(
         print(f"[Stage 4] Running Gate 1B secondary engine ({enc_name})...", flush=True)
         sec_eng = RetrievalEngine(enc_name, prefix, manifest=manifest)
         is_bm25 = enc_name == "BM25Okapi"
-        sec_res, _, _ = evaluate_gate1b_for_engine(
+        sec_res, sec_donor_bank, _ = evaluate_gate1b_for_engine(
             engine=sec_eng,
             admitted_items=admitted_items,
             llm=llm,
             bge_tok=bge_tok,
-            donor_bank=None if is_bm25 else produced_donor_bank,
-            build_donor_bank=is_bm25,  # BM25 builds its own zero-LLM lexical donor bank
+            donor_bank=frozen_bm25_donor_bank if is_bm25 else produced_donor_bank,
+            build_donor_bank=(build_donor_bank if is_bm25 else False),
             n_plan=n_plan,
             run_dual_track_matrix=False,
         )
+        if is_bm25 and build_donor_bank:
+            bdb_text = json.dumps(sec_donor_bank, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+            bdb_out = output_dir / "frozen_d50_bm25_donor_bank.json"
+            atomic_write_text(bdb_out, bdb_text)
+            bm25_donor_bank_sha256 = sha256_bytes(bdb_text.encode("utf-8"))
         secondary_gate1b[enc_name] = {k: v for k, v in sec_res.items() if k != "per_paper"}
         del sec_eng
         gc.collect()
@@ -2928,6 +3046,7 @@ def run_full_wing2_pipeline(
         "fixed_cohort_size_N": fixed_n,
         "explicit_n_plan": n_plan,
         "donor_bank_sha256": donor_bank_sha256,
+        "bm25_donor_bank_sha256": bm25_donor_bank_sha256,
         "primary_tokenizer": {
             "encoder": PRIMARY_ENCODER,
             "tokenizer_sha256": bge_tok.tokenizer_sha256,
@@ -3003,6 +3122,8 @@ def main() -> None:
     ap.add_argument("--llm-cache", type=pathlib.Path, default=None)
     ap.add_argument("--donor-bank", type=pathlib.Path, default=None)
     ap.add_argument("--donor-bank-sha256", type=str, default=None)
+    ap.add_argument("--bm25-donor-bank", type=pathlib.Path, default=None)
+    ap.add_argument("--bm25-donor-bank-sha256", type=str, default=None)
     ap.add_argument("--build-donor-bank", action="store_true")
     ap.add_argument("--skip-weight-hash-verify", action="store_true")
     args = ap.parse_args()
@@ -3014,6 +3135,8 @@ def main() -> None:
         llm_cache_path=args.llm_cache,
         donor_bank_in_path=args.donor_bank,
         donor_bank_expected_sha256=args.donor_bank_sha256,
+        bm25_donor_bank_in_path=args.bm25_donor_bank,
+        bm25_donor_bank_expected_sha256=args.bm25_donor_bank_sha256,
         build_donor_bank=args.build_donor_bank,
         verify_model_hashes=not args.skip_weight_hash_verify,
     )

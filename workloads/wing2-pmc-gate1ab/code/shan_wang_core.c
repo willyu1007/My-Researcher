@@ -305,8 +305,8 @@ static int sup_ge_alpha(
 
     const double INVPHI = 0.6180339887498949;
     const double INVPHI2 = 0.3819660112501051;
-    int max_refine = (n_peaks < 4) ? n_peaks : 4;
-    for (int pi = 0; pi < max_refine; pi++) {
+    /* Refine EVERY local maximum above 0.35 * alpha_half on the boundary-enriched grid (no cap at 4). */
+    for (int pi = 0; pi < n_peaks; pi++) {
         int g = peaks[pi];
         double a = hi_p0 * u_grid[(g > 0) ? (g - 1) : 0];
         double b = hi_p0 * u_grid[(g + 1 < ng_u) ? (g + 1) : (ng_u - 1)];

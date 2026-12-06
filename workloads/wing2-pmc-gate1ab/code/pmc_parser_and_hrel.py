@@ -39,6 +39,7 @@ ROMAN_TOKEN = r"(?:M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{1,3})|
 NUMBER_TOKEN = (
     r"(?:"
     r"\([A-Za-z]?\d+(?:\.\d+)*[a-zA-Z]?\)"
+    r"|\((?:[IVX]{2,4}|[IVX])\)"
     r"|[A-Z]\.\d+(?:\.\d+)*[a-zA-Z]?"
     r"|[SsEe]?\d+(?:\.\d+)*[a-zA-Z]?"
     r"|(?:[IVX]{2,4}|[IVX])(?=\b)"
@@ -63,8 +64,8 @@ POINTER_HEAD_DOTTED = (
 )
 
 POINTER_RE = re.compile(
-    rf"\b(?:({POINTER_HEAD_DOTTED})[\s~\xa0]*{NUMBER_TOKEN}"
-    rf"|({POINTER_HEAD})[\s~\xa0]+{NUMBER_TOKEN}"
+    rf"\b(?:({POINTER_HEAD_DOTTED})[\s~\xa0]*(?:(?:no\.?|#)\s*)?{NUMBER_TOKEN}"
+    rf"|({POINTER_HEAD})[\s~\xa0]+(?:(?:no\.?|#)\s*)?{NUMBER_TOKEN}"
     rf"|({POINTER_HEAD})(?=\d)\d+(?:\.\d+)*[a-zA-Z]?)"
     rf"(?:[\s~\xa0]*(?:and|to|through|–|-|,|&)[\s~\xa0]*{NUMBER_TOKEN})*",
     re.I,
@@ -97,12 +98,12 @@ STRICT_LEAK_RE = re.compile(
     r"\\(?:ref|eqref|cref|Cref|autoref|nameref|hyperref|label|cite[a-zA-Z]*|texorpdfstring)\b"
     r"|<xref\b|<label\b"
     r"|\b(?:[SsEe]\d+[a-zA-Z]?)\s+(?:Tables?|Tbl\.?|Tab\.?|Figures?|Figs?\.?|Texts?|Files?|Materials?|Data|Appendix|Sections?|Panels?|Supplements?)\b"
-    r"|\b(?:Tbl|Tab|Figs?|eFigs?|Secs?|App|Eqs?)\.[\s~\xa0]*(?:\([A-Za-z]?\d+(?:\.\d+)*\)|[A-Z]\.\d+(?:\.\d+)*|[SsEe]?\d+(?:\.\d+)*[a-zA-Z]?|(?:[IVX]{2,4}|[IVX])\b)"
+    r"|\b(?:Tbl|Tab|Figs?|eFigs?|Secs?|App|Eqs?)\.[\s~\xa0]*(?:(?:no\.?|#)\s*)?(?:\([A-Za-z]?\d+(?:\.\d+)*\)|\((?:[IVX]{2,4}|[IVX])\)|[A-Z]\.\d+(?:\.\d+)*|[SsEe]?\d+(?:\.\d+)*[a-zA-Z]?|(?:[IVX]{2,4}|[IVX])\b)"
     r"|\b(?:(?:Supplementary|Supplemental|Online|Appendix|Additional|Web|Extended\s+Data|Supporting|Data)\s+)?"
     r"(?:Table|Tables|Tbl\.?|Tab\.?|eTable|eTables|Fig\.?|Figs\.?|Figure|Figures|eFig\.?|eFigure|"
     r"Section|Sections|Sec\.?|Appendix|Appendices|Theorem|Lemma|Proposition|Corollary|Equation|Eq\.?|Panel|"
     r"Material|Materials|Supplement|Supplements|File|Files|Resource|Resources)"
-    r"(?:[\s~\xa0]+(?:\([A-Za-z]?\d+(?:\.\d+)*\)|[A-Z]\.\d+(?:\.\d+)*|[SsEe]?\d+(?:\.\d+)*[a-zA-Z]?|(?:[IVX]{2,4}|[IVX])\b)|\d+(?:\.\d+)*[a-zA-Z]?)",
+    r"(?:[\s~\xa0]+(?:(?:no\.?|#)\s*)?(?:\([A-Za-z]?\d+(?:\.\d+)*\)|\((?:[IVX]{2,4}|[IVX])\)|[A-Z]\.\d+(?:\.\d+)*|[SsEe]?\d+(?:\.\d+)*[a-zA-Z]?|(?:[IVX]{2,4}|[IVX])\b)|\d+(?:\.\d+)*[a-zA-Z]?)",
     re.I,
 )
 
@@ -224,21 +225,43 @@ def parse_table_zones(table_wrap: ET.Element) -> dict:
     body_rows: list[dict] = []
     tbl = table_wrap.find(".//table")
     if tbl is not None:
-        thead = tbl.find("thead")
-        if thead is not None:
-            for tr in thead.findall("tr"):
-                expanded: list[str] = []
+        def _expand_section_grid(trs: list[ET.Element]) -> list[list[str]]:
+            """Full 2D HTML/JATS table grid expansion tracking BOTH rowspan and colspan (fixes Astra S2!)."""
+            grid: dict[tuple[int, int], str] = {}
+            max_r = 0
+            max_c = 0
+            for r_i, tr in enumerate(trs):
+                c_i = 0
                 for c in tr:
                     if _local_tag(c) not in ("th", "td"):
                         continue
+                    while (r_i, c_i) in grid:
+                        c_i += 1
                     txt = extract_xml_text_with_masked_xref(c)[1]
                     try:
                         cspan = max(1, min(32, int(c.attrib.get("colspan", "1"))))
                     except ValueError:
                         cspan = 1
-                    expanded.extend([txt] * cspan)
-                if any(expanded):
-                    header_rows.append(expanded)
+                    try:
+                        rspan = max(1, min(32, int(c.attrib.get("rowspan", "1"))))
+                    except ValueError:
+                        rspan = 1
+                    for dr in range(rspan):
+                        for dc in range(cspan):
+                            grid[(r_i + dr, c_i + dc)] = txt
+                    max_r = max(max_r, r_i + rspan)
+                    max_c = max(max_c, c_i + cspan)
+                    c_i += cspan
+            rows_out: list[list[str]] = []
+            for r_i in range(max_r):
+                row_vals = [grid.get((r_i, c_i), "") for c_i in range(max_c)]
+                if any(row_vals):
+                    rows_out.append(row_vals)
+            return rows_out
+
+        thead = tbl.find("thead")
+        if thead is not None:
+            header_rows = _expand_section_grid(thead.findall("tr"))
         max_cols = max((len(r) for r in header_rows), default=0)
         for c_idx in range(max_cols):
             parts_h: list[str] = []
@@ -250,18 +273,9 @@ def parse_table_zones(table_wrap: ET.Element) -> dict:
 
         tbody = tbl.find("tbody")
         row_nodes = tbody.findall("tr") if tbody is not None else [tr for tr in tbl.findall("tr") if thead is None]
+        body_grid_rows = _expand_section_grid(row_nodes)
         current_group_header = ""
-        for r_idx, tr in enumerate(row_nodes):
-            cells: list[str] = []
-            for c in tr:
-                if _local_tag(c) not in ("th", "td"):
-                    continue
-                txt = extract_xml_text_with_masked_xref(c)[1]
-                try:
-                    cspan = max(1, min(32, int(c.attrib.get("colspan", "1"))))
-                except ValueError:
-                    cspan = 1
-                cells.extend([txt] * cspan)
+        for r_idx, cells in enumerate(body_grid_rows):
             if not any(cells):
                 continue
             non_empty = [c for c in cells if c]
@@ -332,12 +346,23 @@ def extract_license_info(root: ET.Element) -> dict:
     else:
         lic_text = ""
     combined = f"{lic_type} {lic_href} {lic_text}".lower()
-    is_cc_by = (
-        ("creativecommons.org/licenses/by/" in combined or "cc-by" in combined or "cc by" in combined)
-        and "by-nc" not in combined
-        and "by-nd" not in combined
-        and "by-sa" not in combined
+    has_cc_by = bool(
+        "creativecommons.org/licenses/by/" in combined
+        or re.search(r"\bcc[\s\-]*by\b", combined, re.I)
     )
+    has_restrictive_clause = bool(
+        re.search(
+            r"(?:creativecommons\.org/licenses/by-(?:nc|nd|sa))"
+            r"|\bcc[\s\-]*by[\s\-/]+(?:nc|nd|sa)\b"
+            r"|\bby[\s\-/]+(?:nc|nd|sa)\b"
+            r"|\bnon[\s\-]?commercial\b"
+            r"|\bno[\s\-]?deriv\w*\b"
+            r"|\bshare[\s\-]?alike\b",
+            combined,
+            re.I,
+        )
+    )
+    is_cc_by = has_cc_by and not has_restrictive_clause
     return {
         "license_type": lic_type,
         "license_href": lic_href,
@@ -604,8 +629,14 @@ def content_tokens(masked_text: str) -> list[str]:
     return [t for t in toks if t not in ANCHOR_STOPWORDS]
 
 
+def _norm_alnum_sig(text: str) -> str:
+    """Punctuation-invariant lowercase alphanumeric signature for post-mask ambiguity checks (S1)."""
+    clean = re.sub(r"\[(?:XREF|CITE|NUM|LABEL|REF|PTR)\]", " ", (text or "").lower())
+    return " ".join(re.findall(r"[a-z0-9]+", clean))
+
+
 def _normalized_table_signature(unit: dict) -> str:
-    """Canonical masked content signature of a table for post-mask indistinguishability checks."""
+    """Canonical punctuation-invariant masked content signature of a table for post-mask indistinguishability checks."""
     tz = unit.get("table_zones") or {}
     parts = [
         tz.get("caption_title", ""),
@@ -613,8 +644,7 @@ def _normalized_table_signature(unit: dict) -> str:
         " ".join(tz.get("column_header_paths", [])),
         " ".join(r.get("row_text", "") for r in tz.get("body_rows", [])),
     ]
-    raw = " ".join(p for p in parts if p)
-    return re.sub(r"\s+", " ", re.sub(r"\[(?:XREF|CITE|NUM|LABEL|REF|PTR)\]", " ", raw).lower()).strip()
+    return _norm_alnum_sig(" ".join(p for p in parts if p))
 
 
 def select_first_recoverable_results_anchor(parsed: dict) -> dict:
@@ -700,9 +730,16 @@ def select_first_recoverable_results_anchor(parsed: dict) -> dict:
                     continue
                 d_toks = table_toks_map[d]
                 jacc = len(t_toks & d_toks) / max(1, len(t_toks | d_toks))
-                t_cap = (unit_by_uid[t].get("table_zones") or {}).get("caption_title", "").strip().lower()
-                d_cap = (unit_by_uid[d].get("table_zones") or {}).get("caption_title", "").strip().lower()
-                if jacc >= 0.98 and t_cap == d_cap:
+                t_cap = _norm_alnum_sig((unit_by_uid[t].get("table_zones") or {}).get("caption_title", ""))
+                d_cap = _norm_alnum_sig((unit_by_uid[d].get("table_zones") or {}).get("caption_title", ""))
+                t_cap_toks = set(t_cap.split())
+                d_cap_toks = set(d_cap.split())
+                cap_jacc = (
+                    len(t_cap_toks & d_cap_toks) / max(1, len(t_cap_toks | d_cap_toks))
+                    if (t_cap_toks or d_cap_toks)
+                    else 1.0
+                )
+                if jacc >= 0.95 and (t_cap == d_cap or cap_jacc >= 0.90):
                     ambiguous_pairs.append({"target": t, "distractor": d, "kind": "near_identical_caption_and_body"})
         if ambiguous_pairs:
             saw_mask_unrecoverable = True
@@ -795,7 +832,7 @@ def collect_all_recoverable_results_anchors(parsed: dict) -> list[dict]:
         for t in targets:
             t_sig = table_sigs[t]
             t_toks = table_toks_map[t]
-            t_cap = (unit_by_uid[t].get("table_zones") or {}).get("caption_title", "").strip().lower()
+            t_cap = _norm_alnum_sig((unit_by_uid[t].get("table_zones") or {}).get("caption_title", ""))
             for d in all_tables:
                 if d in target_set:
                     continue
@@ -804,8 +841,15 @@ def collect_all_recoverable_results_anchors(parsed: dict) -> list[dict]:
                     break
                 d_toks = table_toks_map[d]
                 jacc = len(t_toks & d_toks) / max(1, len(t_toks | d_toks))
-                d_cap = (unit_by_uid[d].get("table_zones") or {}).get("caption_title", "").strip().lower()
-                if jacc >= 0.98 and t_cap == d_cap:
+                d_cap = _norm_alnum_sig((unit_by_uid[d].get("table_zones") or {}).get("caption_title", ""))
+                t_cap_toks = set(t_cap.split())
+                d_cap_toks = set(d_cap.split())
+                cap_jacc = (
+                    len(t_cap_toks & d_cap_toks) / max(1, len(t_cap_toks | d_cap_toks))
+                    if (t_cap_toks or d_cap_toks)
+                    else 1.0
+                )
+                if jacc >= 0.95 and (t_cap == d_cap or cap_jacc >= 0.90):
                     ambiguous = True
                     break
             if ambiguous:
@@ -1211,11 +1255,13 @@ def run_pmc04_regression_test() -> None:
     assert preds[utility_tables[0]]["pred"] == 0, f"Expected pred=0 on {utility_tables[0]}: {preds}"
     assert sum(p["pred"] for p in preds.values()) == 1, f"Expected unique match, got {preds}"
 
-    # Verify strict leak detector catches ALL Astra pointer leak probes (incl. Supplemental Material 2, Fig.2, Table II, S1 Table, Supplementary file1)
+    # Verify strict leak detector catches ALL Astra pointer leak probes (incl. Supplemental Material 2, Fig.2, Table II, S1 Table, Supplementary file1, Table (II), Figure no. 2)
     for bad in (
         "See Fig. 2 for details",
         "Check Fig.2 immediately",
         "Refer to Table II in the paper",
+        "Refer to Table (II) in the appendix",
+        "See Figure no. 2 for trends",
         "Listed in S1 Table and Table S1",
         "Available in Supplemental Material 2",
         "Download Supplementary file1 (PDF 479 KB) and Table1",
@@ -1272,7 +1318,50 @@ def run_pmc04_regression_test() -> None:
     res_cross_pos = evaluate_h_rel_apriori(q_cross, extract_candidate_role_tuples(fake_cross_table))
     assert res_cross_pos["pred"] == 1, f"True cell-header binding failed! {res_cross_pos}"
 
-    # Verify Astra's identical-distractor decidability probe on PMC11356300 (if D50 XML is present)
+    # Verify Astra's 2-row <th rowspan="2"> JATS XML fixture (S2):
+    # Row 1: <th rowspan="2">Event</th><th>Placebo</th><th>Treated</th>
+    # Row 2: <th>24 weeks</th><th>12 weeks</th>
+    # Must produce headers ["Event", "Placebo | 24 weeks", "Treated | 12 weeks"] (NEVER "Placebo | 12 weeks"!)
+    rowspan_xml = b"""<article><front><article-meta><title-group><article-title>Rowspan Test</article-title></title-group>
+    <permissions><license license-type="open-access" xlink:href="https://creativecommons.org/licenses/by/4.0/" xmlns:xlink="http://www.w3.org/1999/xlink"><license-p>CC BY 4.0</license-p></license></permissions>
+    </article-meta></front><body><sec><title>Results</title><p>Adverse events are summarized in <xref ref-type="table" rid="t1">Table 1</xref>.</p>
+    <table-wrap id="t1"><label>Table 1</label><caption><title>Adverse events by study group</title></caption>
+    <table><thead>
+      <tr><th rowspan="2">Event</th><th>Placebo</th><th>Treated</th></tr>
+      <tr><th>24 weeks</th><th>12 weeks</th></tr>
+    </thead><tbody>
+      <tr><td>Headache</td><td>5 (4.2%)</td><td>3 (2.5%)</td></tr>
+    </tbody></table></table-wrap></sec></body></article>"""
+    p_rowspan = parse_pmc_xml_bytes("PMC_ROWSPAN_TEST", rowspan_xml)
+    t_rs = next(u for u in p_rowspan["units"] if u["kind"] == "table")
+    hdr_paths = t_rs["table_zones"]["column_header_paths"]
+    assert hdr_paths == ["Event", "Placebo | 24 weeks", "Treated | 12 weeks"], f"Rowspan header shift bug: {hdr_paths}"
+    res_rs = evaluate_h_rel_apriori(q_cross, extract_candidate_role_tuples(t_rs))
+    assert res_rs["pred"] == 0, f"Rowspan false-positive leaked! {res_rs}"
+
+    # Verify strict CC-BY license predicate blocks space-separated CC BY NC / CC BY ND / CC BY SA (E4)
+    for bad_lic in (
+        "This article is distributed under the terms of CC BY NC 4.0.",
+        "Licensed under CC BY ND 4.0 International.",
+        "Distributed under CC BY SA 4.0.",
+        "Creative Commons Attribution Non-Commercial 4.0 License.",
+        "Creative Commons Attribution-NoDerivatives 4.0.",
+    ):
+        bad_xml = (
+            f'<article><front><article-meta><title-group><article-title>Lic</article-title></title-group>'
+            f'<permissions><license><license-p>{bad_lic}</license-p></license></permissions>'
+            f'</article-meta></front><body><sec><title>Results</title><p>Text.</p></sec></body></article>'
+        ).encode("utf-8")
+        lic_res = parse_pmc_xml_bytes("PMC_LIC_BAD", bad_xml)["license"]
+        assert lic_res["is_strict_cc_by"] is False, f"Restricted license bypassed CC-BY quarantine: {bad_lic!r} -> {lic_res}"
+    good_xml = (
+        b'<article><front><article-meta><title-group><article-title>Lic</article-title></title-group>'
+        b'<permissions><license><license-p>Open access under CC BY 4.0.</license-p></license></permissions>'
+        b'</article-meta></front><body><sec><title>Results</title><p>Text.</p></sec></body></article>'
+    )
+    assert parse_pmc_xml_bytes("PMC_LIC_OK", good_xml)["license"]["is_strict_cc_by"] is True
+
+    # Verify Astra's identical-distractor AND trailing-period near-duplicate decidability probes on PMC11356300 (S1)
     pmc11356300_xml = pathlib.Path("/Users/yurui/Desktop/phd-compositional-evidence/wing2-pmc/dev50/raw_xml/PMC11356300.xml")
     if pmc11356300_xml.exists():
         import copy
@@ -1289,6 +1378,19 @@ def run_pmc04_regression_test() -> None:
             f"Identical distractor was NOT flagged ambiguous: {sel_dup}"
         )
         assert any(r["reason"] == "ambiguous_indistinguishable_distractor_U_mask" for r in sel_dup["rejected_candidates"])
+
+        # Astra's trailing-period probe on cloned caption_title: MUST STILL be rejected as ambiguous!
+        p_dup_dot = copy.deepcopy(p_real)
+        tgt_dot = copy.deepcopy(next(u for u in p_dup_dot["units"] if u["uid"] == tgt_uid))
+        tgt_dot["uid"] = "T998"
+        tgt_dot["table_zones"]["caption_title"] = tgt_dot["table_zones"]["caption_title"].rstrip(".") + "."
+        tgt_dot["masked_text"] = tgt_dot["masked_text"] + " ."
+        p_dup_dot["units"].append(tgt_dot)
+        sel_dot = select_first_recoverable_results_anchor(p_dup_dot)
+        assert sel_dot["selected_anchor_uid"] != sel_real["selected_anchor_uid"], (
+            f"Trailing-period cloned distractor bypassed ambiguity check: {sel_dot}"
+        )
+        assert any(r["reason"] == "ambiguous_indistinguishable_distractor_U_mask" for r in sel_dot["rejected_candidates"])
 
     # Also verify contrast-free PMC-04 query (NO "as distinct from..." clause!) STILL uniquely selects T025
     # and rejects T027 because T027 only mentions "video quality" inside table_foot (is_primary=False)!
