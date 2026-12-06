@@ -761,30 +761,101 @@ STRICT_VERIFIER_SYSTEM = (
 )
 
 
+def _table_contradicts_metabolic_state(
+    q0: str,
+    cap: str,
+    full_lbl: str,
+    tz: dict | None,
+    *,
+    state_re: re.Pattern[str],
+    opp_re: re.Pattern[str],
+) -> bool:
+    """Check metabolic-state alignment (fasting vs postprandial) keeping each row's group_header
+    attached to its own row_label and occupied cell headers (Round-6 P2-5)."""
+    if tz is not None and (tz.get("body_rows") or []):
+        body_rows = tz.get("body_rows") or []
+        col_hdr_str = " | ".join(tz.get("column_header_paths") or [])
+        q_no_state = FASTING_STATE_RE.sub(" ", POSTPRANDIAL_STATE_RE.sub(" ", q0))
+        q_stems = _stem_set(_salient_tokens(q_no_state))
+        row_label_stems: set[str] = set()
+        for r in body_rows:
+            row_label_stems |= _stem_set(_salient_tokens(r.get("row_label", "")))
+        matched_q_measure_stems = q_stems & row_label_stems
+        row_overlaps = [
+            len(_stem_set(_salient_tokens(r.get("row_label", ""))) & matched_q_measure_stems)
+            for r in body_rows
+        ]
+        best_row_overlap = max(row_overlaps, default=0)
+
+        any_row_has_state = False
+        matched_measure_has_state = False
+        matched_measure_has_opp_only = False
+        for r, overlap_cnt in zip(body_rows, row_overlaps):
+            grp = (r.get("group_header") or "").strip()
+            lbl = (r.get("row_label") or "").strip()
+            cell_hdrs = " ".join(
+                c.get("header", "") for c in (r.get("cells") or []) if str(c.get("value", "")).strip()
+            )
+            row_local = f"{grp} {lbl} {cell_hdrs}".strip()
+            row_has_state = bool(state_re.search(row_local)) or (
+                bool(state_re.search(cap)) and not bool(opp_re.search(grp)) and not bool(opp_re.search(lbl))
+            )
+            row_has_opp_only = bool(opp_re.search(row_local)) and not row_has_state
+            if row_has_state:
+                any_row_has_state = True
+            if best_row_overlap > 0 and overlap_cnt == best_row_overlap:
+                if row_has_state:
+                    matched_measure_has_state = True
+                elif row_has_opp_only or (bool(opp_re.search(cap)) and not row_has_state):
+                    matched_measure_has_opp_only = True
+
+        if matched_q_measure_stems:
+            if matched_measure_has_state:
+                return False
+            if matched_measure_has_opp_only or opp_re.search(cap):
+                return True
+            return False
+
+        # Generic state query (no specific row analyte stem matched): require caption/header/row state support
+        if opp_re.search(cap):
+            return not (any_row_has_state or bool(state_re.search(col_hdr_str)) or bool(state_re.search(cap)))
+        return False
+
+    return bool(opp_re.search(cap)) and not bool(state_re.search(full_lbl))
+
+
 def _check_baseline_vs_outcome_contradiction(
     q0: str,
     authored_frame: str,
     gold_caps: list[str],
     gold_full_labels: list[str] | None = None,
+    gold_table_zones: list[dict | None] | None = None,
 ) -> str | None:
     """Deterministic guard blocking false admissions:
-    1. Physiological/metabolic state contradictions (postprandial vs fasting, checking measured headers/rows
-       so OGTT tables that include fasting t=0 measurements are NOT falsely rejected, P2-5).
-    2. Unit-of-analysis contradictions (e.g. number of diarrhea episodes vs patient rate by grade, P1-1).
+    1. Physiological/metabolic state contradictions (postprandial vs fasting, checking row-attached
+       group_header + row_label + occupied cell headers so unrelated fasting rows cannot satisfy a
+       fasting-glucose query while OGTT/fasting-glucose tables still pass, Round-6 P2-5).
+    2. Unit-of-analysis, mental-health domain, single-arm vs multi-arm, and bidirectional safety-endpoint guards.
     3. Baseline-demographics vs statistical-test / efficacy-outcome contradictions."""
     label_texts = gold_full_labels if gold_full_labels is not None else gold_caps
+    tz_list: list[dict | None] = (
+        gold_table_zones if gold_table_zones is not None else [None] * len(gold_caps)
+    )
 
-    # 1. Physiological/metabolic state contradiction (postprandial vs fasting, inspecting measured labels!)
+    # 1. Physiological/metabolic state contradiction (postprandial vs fasting, row-attached!)
     q_postprandial = bool(POSTPRANDIAL_STATE_RE.search(q0))
     q_fasting = bool(FASTING_STATE_RE.search(q0))
     if q_postprandial and not q_fasting:
-        for cap, full_lbl in zip(gold_caps, label_texts):
-            if FASTING_STATE_RE.search(cap) and not POSTPRANDIAL_STATE_RE.search(full_lbl):
+        for cap, full_lbl, tz in zip(gold_caps, label_texts, tz_list):
+            if _table_contradicts_metabolic_state(
+                q0, cap, full_lbl, tz, state_re=POSTPRANDIAL_STATE_RE, opp_re=FASTING_STATE_RE
+            ):
                 return "metabolic_state_contradiction_postprandial_vs_fasting"
     if q_fasting and not q_postprandial:
-        for cap, full_lbl in zip(gold_caps, label_texts):
-            # Only reject explicit postprandial/post-meal tables whose measured labels do NOT include fasting!
-            if POSTPRANDIAL_STATE_RE.search(cap) and not FASTING_STATE_RE.search(full_lbl):
+        for cap, full_lbl, tz in zip(gold_caps, label_texts, tz_list):
+            if _table_contradicts_metabolic_state(
+                q0, cap, full_lbl, tz, state_re=FASTING_STATE_RE, opp_re=POSTPRANDIAL_STATE_RE
+            ):
                 return "metabolic_state_contradiction_fasting_vs_postprandial"
 
     # 2. Unit-of-analysis contradiction: query asks for episode/event counts vs table reporting patient rate by grade
@@ -813,19 +884,33 @@ def _check_baseline_vs_outcome_contradiction(
             if not MENTAL_HEALTH_TABLE_RE.search(full_lbl):
                 return "endpoint_domain_contradiction_mental_health_absent"
 
-    # 2c. Treatment-arm coverage contradiction (Round-4 P1-1 & Round-5 P2-3): intervention/treatment/between-arm
-    # query cannot be satisfied by a placebo-only or control-only table (e.g. PMC11356300 T044 vs T045/T046),
-    # while a query explicitly asking for the placebo/control arm itself (without requesting an intervention
-    # or between-arm comparison) is allowed!
-    q_asks_placebo_or_control_arm = bool(
-        re.search(r"\b(?:in\s+the\s+|for\s+the\s+|of\s+the\s+)?(?:placebo|control)\s+(?:group|arm)\b", q0, re.I)
-        and not re.search(
-            r"\b(?:compared\s+(?:to|with)|versus|vs\.?|between\s+(?:the\s+)?(?:treatment|intervention)|treatment\s+and\s+placebo)\b",
+    # 2c. Treatment-arm coverage contradiction (Round-4 P1-1, Round-5 P2-3 & Round-6 P2-2):
+    # Exempt ONLY questions that request the placebo/control arm ALONE (not asking for any active/intervention/
+    # treatment arm, both arms, or any between-arm comparison such as 'compare with' / 'versus' / 'difference between').
+    q_mentions_control_arm = bool(re.search(r"\b(?:placebo|control)\s+(?:group|arm)\b", q0, re.I))
+    q_mentions_active_or_multi_arm = bool(
+        re.search(
+            r"\b(?:intervention|treatment|active|experimental|study[\s\-]drug|vaccinated|supplemented)\s+(?:group|arm)\b"
+            r"|\b(?:both|all|across|between)\s+(?:the\s+)?(?:study\s+|trial\s+)?(?:groups|arms)\b"
+            r"|\b(?:treatment|intervention|active)\s+and\s+(?:placebo|control)\b"
+            r"|\b(?:placebo|control)\s+and\s+(?:treatment|intervention|active)\b",
             q0,
             re.I,
         )
     )
-    if not q_asks_placebo_or_control_arm:
+    q_asks_between_arm_comparison = bool(
+        re.search(
+            r"\b(?:compar(?:e|es|ed|ing|ison)\s+(?:to|with|between|against)|versus|vs\.?|"
+            r"between\s+(?:the\s+)?(?:treatment|intervention|active|placebo|control|groups|arms)|"
+            r"difference\s+between|relative\s+to|against\s+(?:the\s+)?(?:placebo|control|intervention|treatment))\b",
+            q0,
+            re.I,
+        )
+    )
+    q_asks_placebo_or_control_arm_only = (
+        q_mentions_control_arm and not q_mentions_active_or_multi_arm and not q_asks_between_arm_comparison
+    )
+    if not q_asks_placebo_or_control_arm_only:
         for cap, full_lbl in zip(gold_caps, label_texts):
             if re.search(r"\bin\s+the\s+(?:placebo|control)\s+(?:group|arm)\b", cap, re.I) and not re.search(
                 r"\b(?:treatment|intervention|active|experimental|versus|vs\.?|between|compar(?:ed|ing|ison))\b",
@@ -834,18 +919,22 @@ def _check_baseline_vs_outcome_contradiction(
             ):
                 return "arm_coverage_contradiction_placebo_or_control_only"
 
-    # 2d. Conjoined safety endpoint coverage in EITHER order (Round-4 P1-1 & Round-5 P1-1):
-    # catches BOTH "<X> and safety" (e.g. PMC12647317 "pharmacokinetic and safety data") AND
-    # "safety and <X>" (e.g. PMC11297089 "safety and efficacy of CPL-01"), requiring safety/AE evidence in the table.
+    # 2d. Conjoined safety endpoint coverage in EITHER order (Round-4 P1-1, Round-5 P1-1 & Round-6 P2-3/P2-4):
+    # Catches BOTH "<X> and [mod] safety" AND "safety and [mod] <X>" (e.g. "safety and analgesic efficacy"),
+    # and recognizes singular + plural adverse-event labels (TEAE/TEAEs, SAE/SAEs, TRAE/TRAEs, irAE/irAEs).
+    safety_term_pat = r"(?:safety(?:\s+(?:data|profile|outcomes?|events?))?|adverse\s+events?|tolerability|toxicity)"
+    endpoint_term_pat = (
+        r"(?:[a-z0-9\-]+\s+){0,3}"
+        r"(?:efficacy|effectiveness|performance|pharmacokinet\w*|outcomes?|clinical|immunogenicity|feasibility|response|activity|benefit|pain|analges\w*)"
+    )
     if re.search(
-        r"\b(?:and\s+(?:safety(?:\s+(?:data|profile|outcomes?|events?))?|adverse\s+events?|tolerability|toxicity)"
-        r"|(?:safety(?:\s+(?:data|profile|outcomes?|events?))?|adverse\s+events?|tolerability|toxicity)\s+and\s+(?:efficacy|effectiveness|performance|pharmacokinet\w*|outcomes?|clinical|immunogenicity|feasibility))\b",
+        rf"\b(?:and\s+(?:[a-z0-9\-]+\s+){{0,2}}{safety_term_pat}|{safety_term_pat}\s+and\s+{endpoint_term_pat})\b",
         q0,
         re.I,
     ):
         for full_lbl in label_texts:
             if not re.search(
-                r"\b(?:safety|adverse|teae|sae|tolerab\w*|toxicit\w*|side\s+effects?|complications?|harms?|bleeding|mortality|death)\b",
+                r"\b(?:safety|adverse|teaes?|saes?|traes?|iraes?|tolerab\w*|toxicit\w*|side\s+effects?|complications?|harms?|bleeding|mortality|death)\b",
                 full_lbl,
                 re.I,
             ):
@@ -1033,20 +1122,28 @@ def author_and_verify_blinded_q0(
             gold_target_summaries: list[dict] = []
             gold_caps: list[str] = []
             gold_full_labels: list[str] = []
+            gold_table_zones: list[dict | None] = []
             gold_primary_stems: set[str] = set()
             for tid in ca_targets:
                 tu = umap[tid]
                 tz = tu.get("table_zones") or {}
                 cap_full = " ".join(p for p in [tz.get("caption_title", ""), tz.get("caption_body", "")] if p).strip()
-                # Round-4 P2-2 & Round-5 P2-4: inspect ALL column headers, ALL row group_headers, and ALL row labels!
+                # Round-4 P2-2, Round-5 P2-4 & Round-6 P2-5: keep each row's group_header attached to its row_label!
                 all_hdr_str = " | ".join(tz.get("column_header_paths") or [])
-                all_grp_hdrs = " | ".join(
-                    dict.fromkeys(r.get("group_header", "") for r in (tz.get("body_rows") or []) if r.get("group_header"))
-                )
-                all_row_lbls = " | ".join(r.get("row_label", "") for r in (tz.get("body_rows") or []) if r.get("row_label"))
+                attached_rows = [
+                    (
+                        f"{r['group_header']}: {r['row_label']}"
+                        if r.get("group_header") and r.get("row_label")
+                        else (r.get("row_label") or r.get("group_header") or "")
+                    )
+                    for r in (tz.get("body_rows") or [])
+                    if r.get("row_label") or r.get("group_header")
+                ]
+                all_row_lbls = " | ".join(attached_rows)
                 hdr_prompt_str = " | ".join((tz.get("column_header_paths") or [])[:12])
                 gold_caps.append(cap_full or tu["masked_text"][:180])
-                gold_full_labels.append(" ".join(x for x in (cap_full, all_hdr_str, all_grp_hdrs, all_row_lbls) if x))
+                gold_full_labels.append(" ".join(x for x in (cap_full, all_hdr_str, all_row_lbls) if x))
+                gold_table_zones.append(tz)
                 gold_primary_stems |= _stem_set(_salient_tokens(render_table_primary_text_for_gate1a(tu)))
                 gold_target_summaries.append(
                     {
@@ -1056,9 +1153,13 @@ def author_and_verify_blinded_q0(
                     }
                 )
 
-            # Fast deterministic contradiction skip (baseline vs outcome, metabolic state, unit-of-analysis)
+            # Fast deterministic contradiction skip (baseline vs outcome, row-attached metabolic state, unit-of-analysis, arm & safety coverage)
             contradiction_reason = _check_baseline_vs_outcome_contradiction(
-                q0, authored_frame, gold_caps, gold_full_labels=gold_full_labels
+                q0,
+                authored_frame,
+                gold_caps,
+                gold_full_labels=gold_full_labels,
+                gold_table_zones=gold_table_zones,
             )
             if contradiction_reason is not None:
                 eval_obj = {

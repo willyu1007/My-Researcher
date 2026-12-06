@@ -29,6 +29,7 @@ import pathlib
 import re
 import unicodedata
 import xml.etree.ElementTree as ET
+from collections import Counter
 from dataclasses import dataclass
 
 # ---------------------------------------------------------------------------
@@ -351,23 +352,45 @@ METHODS_TITLE_RE = re.compile(
 DISCUSS_OR_RESULT_TITLE_RE = re.compile(r"\b(results?|findings?|discussion|conclusions?|acknowledg|funding|references)\b", re.I)
 
 
-SUPPORTED_ARTICLE_WRAPPERS = {"pmc-articleset", "oai-pmh", "record", "metadata", "articleset"}
-LICENSE_BLOCK_OR_LINK_TAGS = {"license", "license-p", "p", "ext-link", "uri", "ali:license_ref"}
+SUPPORTED_ARTICLE_WRAPPERS = {
+    "pmc-articleset",
+    "articleset",
+    "oai-pmh",
+    "getrecord",
+    "listrecords",
+    "record",
+    "metadata",
+}
+LICENSE_BLOCK_OR_LINK_TAGS = {
+    "license",
+    "license-p",
+    "p",
+    "break",
+    "br",
+    "list-item",
+    "title",
+    "label",
+    "div",
+    "ext-link",
+    "uri",
+    "ali:license_ref",
+}
 
 
 def _select_main_article(root: ET.Element) -> ET.Element:
     """Select the single primary <article> element (never descending into <sub-article> or <response>).
-    Fails closed when no main <article> is present (Round-5 P2-6)."""
+    Recognizes explicit PMC/OAI-PMH wrapper paths case-insensitively (e.g. OAI-PMH/GetRecord/record/metadata/article)
+    and fails closed when no main <article> is present (Round-5 P2-6 & Round-6 P2-7)."""
     root_tag = _local_tag(root)
     if root_tag == "article":
         return root
-    if root_tag in SUPPORTED_ARTICLE_WRAPPERS:
+    if root_tag.lower() in SUPPORTED_ARTICLE_WRAPPERS:
         for child in root:
             if _local_tag(child) == "article":
                 return child
-        # Allow OAI-PMH -> record -> metadata -> article wrapper path without touching <sub-article>
+        # Allow OAI-PMH -> GetRecord/ListRecords -> record -> metadata -> article without touching <sub-article>
         for child in root:
-            if _local_tag(child) in SUPPORTED_ARTICLE_WRAPPERS:
+            if _local_tag(child).lower() in SUPPORTED_ARTICLE_WRAPPERS:
                 try:
                     return _select_main_article(child)
                 except ValueError:
@@ -377,12 +400,12 @@ def _select_main_article(root: ET.Element) -> ET.Element:
 
 def _extract_license_text_preserving_inline(el: ET.Element) -> str:
     """Flatten license XML preserving inline token continuity (so 'CC BY<italic>-XX</italic>' stays
-    'CC BY-XX') while separating block/link boundaries (so '<ext-link>https://.../4.0/</ext-link><license-p>This'
-    becomes 'https://.../4.0/ This') (Round-5 P1-4)."""
+    'CC BY-XX') while separating block/link/line-break boundaries (so '<ext-link>https://.../4.0/</ext-link><license-p>This'
+    and 'CC BY 4.0<break/>Non-commercial' stay word-separated) (Round-5 P1-4 & Round-6 P1-1)."""
     parts: list[str] = []
 
     def walk(node: ET.Element) -> None:
-        tag = _local_tag(node)
+        tag = _local_tag(node).lower()
         is_sep = tag in LICENSE_BLOCK_OR_LINK_TAGS
         if is_sep:
             parts.append(" ")
@@ -780,17 +803,74 @@ def _preserve_clinical_operators(text: str) -> str:
     return s
 
 
-def _extract_clinical_cutoffs(text: str) -> set[tuple[str, str]]:
-    """Extract (operator, numeric_cutoff) pairs (e.g. ('op_lt', '65') vs ('op_gt', '65')) so long captions
-    differing only in opposite clinical cutoffs are NEVER collapsed as cosmetic near-duplicates."""
+STAT_SIGNIFICANCE_CUTOFF_RE = re.compile(
+    r"\b(?:(?:two[\s\-]?sided|one[\s\-]?sided|adjusted|adj\.?|nominal|statistical|bonferroni)\s+)*"
+    r"(?:p[\s\-]?values?|p|q[\s\-]?values?|q|fdr|alpha|α|significance(?:\s+(?:level|threshold))?)"
+    r"(?:\s*(?:of|at|was|set\s+at))?\s*op_(?:lt|gt|le|ge)\s*\d+(?:\.\d+)?\b",
+    re.I,
+)
+CLINICAL_CUTOFF_RE = re.compile(r"\b(op_(?:lt|gt|le|ge))\s*(\d+(?:\.\d+)?)\b")
+
+
+def _extract_clinical_cutoffs_with_context(text: str) -> list[tuple[tuple[str, str], set[str]]]:
+    """Extract clinical (operator, numeric_cutoff) pairs paired with their adjacent lexical qualifier tokens,
+    strictly excluding statistical significance thresholds (e.g., p < 0.05, p < 0.01, q < 0.1, alpha < 0.05)
+    (Round-6 P2-6)."""
     norm = _preserve_clinical_operators(text)
-    return set(re.findall(r"\b(op_(?:lt|gt|le|ge))\s*(\d+(?:\.\d+)?)\b", norm))
+    norm_no_stat = STAT_SIGNIFICANCE_CUTOFF_RE.sub(" ", norm)
+    out: list[tuple[tuple[str, str], set[str]]] = []
+    for m in CLINICAL_CUTOFF_RE.finditer(norm_no_stat):
+        cut = (m.group(1), m.group(2))
+        left_words = re.findall(r"[a-z][a-z0-9\-]{2,}", norm_no_stat[max(0, m.start() - 48) : m.start()])[-3:]
+        right_words = re.findall(r"[a-z][a-z0-9\-]{2,}", norm_no_stat[m.end() : m.end() + 36])[:2]
+        ctx = {
+            w for w in (left_words + right_words)
+            if w not in ANCHOR_STOPWORDS and not w.startswith("op_")
+        }
+        out.append((cut, ctx))
+    return out
 
 
-def _has_distinct_clinical_cutoffs(cap_a: str, cap_b: str) -> bool:
-    cuts_a = _extract_clinical_cutoffs(cap_a)
-    cuts_b = _extract_clinical_cutoffs(cap_b)
-    return bool(cuts_a or cuts_b) and cuts_a != cuts_b
+def _extract_clinical_cutoffs(text: str) -> Counter[tuple[str, str]]:
+    """Extract multiset of non-significance clinical (operator, numeric_cutoff) pairs."""
+    return Counter(cut for cut, _ in _extract_clinical_cutoffs_with_context(text))
+
+
+def _has_distinct_clinical_cutoffs(cap_a: str, cap_b: str, anchor_text: str | None = None) -> bool:
+    """Return True iff two caption zones carry distinct clinical cutoffs (ignoring statistical significance
+    thresholds like p < 0.05 vs p < 0.01) AND, when an anchor text is supplied, the distinguishing cutoff
+    or its adjacent clinical qualifier context is grounded in the masked anchor (Round-6 P2-6)."""
+    items_a = _extract_clinical_cutoffs_with_context(cap_a)
+    items_b = _extract_clinical_cutoffs_with_context(cap_b)
+    cuts_a = Counter(c for c, _ in items_a)
+    cuts_b = Counter(c for c, _ in items_b)
+    if not (cuts_a or cuts_b) or cuts_a == cuts_b:
+        return False
+    if anchor_text is None:
+        return True
+    diff_cuts = {c for c in (set(cuts_a) | set(cuts_b)) if cuts_a[c] != cuts_b[c]}
+    anchor_cuts = _extract_clinical_cutoffs(anchor_text)
+    if any(c in anchor_cuts for c in diff_cuts):
+        return True
+    anchor_toks = set(content_tokens(anchor_text))
+    diff_ctx: set[str] = set()
+    for c, ctx in items_a + items_b:
+        if c in diff_cuts:
+            diff_ctx |= ctx
+    return bool(anchor_toks & diff_ctx)
+
+
+def _pair_is_distinguished_by_clinical_cutoffs(t_tz: dict, d_tz: dict, anchor_text: str) -> bool:
+    """Compare caption_title clinical cutoffs separately from caption_body clinical cutoffs so a shared
+    caption_body listing both strata (e.g. 'Prespecified age strata: <65 and >65 years') never erases
+    distinct titles, while distinct caption_body clinical qualifiers still work when titles match."""
+    t_title = t_tz.get("caption_title", "")
+    d_title = d_tz.get("caption_title", "")
+    if _has_distinct_clinical_cutoffs(t_title, d_title, anchor_text=anchor_text):
+        return True
+    t_body = t_tz.get("caption_body", "")
+    d_body = d_tz.get("caption_body", "")
+    return _has_distinct_clinical_cutoffs(t_body, d_body, anchor_text=anchor_text)
 
 
 def content_tokens(masked_text: str) -> list[str]:
@@ -904,9 +984,7 @@ def select_first_recoverable_results_anchor(parsed: dict) -> dict:
                 d_tz = unit_by_uid[d].get("table_zones") or {}
                 t_cap_raw = t_tz.get("caption_title", "")
                 d_cap_raw = d_tz.get("caption_title", "")
-                t_cap_full = f"{t_cap_raw} {t_tz.get('caption_body', '')}".strip()
-                d_cap_full = f"{d_cap_raw} {d_tz.get('caption_body', '')}".strip()
-                if _has_distinct_clinical_cutoffs(t_cap_full, d_cap_full):
+                if _pair_is_distinguished_by_clinical_cutoffs(t_tz, d_tz, p["masked_text"]):
                     continue
                 t_cap = _norm_alnum_sig(t_cap_raw)
                 d_cap = _norm_alnum_sig(d_cap_raw)
@@ -1023,9 +1101,7 @@ def collect_all_recoverable_results_anchors(parsed: dict) -> list[dict]:
                 d_tz = unit_by_uid[d].get("table_zones") or {}
                 t_cap_raw = t_tz.get("caption_title", "")
                 d_cap_raw = d_tz.get("caption_title", "")
-                t_cap_full = f"{t_cap_raw} {t_tz.get('caption_body', '')}".strip()
-                d_cap_full = f"{d_cap_raw} {d_tz.get('caption_body', '')}".strip()
-                if _has_distinct_clinical_cutoffs(t_cap_full, d_cap_full):
+                if _pair_is_distinguished_by_clinical_cutoffs(t_tz, d_tz, p["masked_text"]):
                     continue
                 d_cap = _norm_alnum_sig(d_cap_raw)
                 t_cap_toks = set(t_cap.split())
@@ -1536,6 +1612,7 @@ def run_pmc04_regression_test() -> None:
         "Licensed under CC BY\u00ad-NC 4.0.",
         "Licensed under CC BY\u200b-ND 4.0.",
         "Licensed under CC BY<italic>-XX</italic> 4.0.",
+        "CC BY 4.0<break/>Non-commercial use only.",
         "Creative Commons Attribution Non-Commercial 4.0 License.",
         "Creative Commons Attribution-NoDerivatives 4.0.",
     ):
@@ -1563,6 +1640,13 @@ def run_pmc04_regression_test() -> None:
         b'</article-meta></front><body><sec><title>Results</title><p>Text.</p></sec></body></article>'
     )
     assert parse_pmc_xml_bytes("PMC9999999", good_xml)["license"]["is_strict_cc_by"] is True
+    # Verify OAI-PMH GetRecord and ListRecords wrappers work cleanly (Round-6 P2-7)
+    for oai_wrap in (
+        b'<OAI-PMH><GetRecord><record><metadata>' + good_xml + b'</metadata></record></GetRecord></OAI-PMH>',
+        b'<OAI-PMH><ListRecords><record><metadata>' + good_xml + b'</metadata></record></ListRecords></OAI-PMH>',
+    ):
+        oai_parsed = parse_pmc_xml_bytes("PMC9999999", oai_wrap)
+        assert oai_parsed["xml_declared_pmcid"] == "PMC9999999" and oai_parsed["license"]["is_strict_cc_by"] is True
     # Verify JATS <article-id> PMCID mismatch raises ValueError (P1-8)
     try:
         parse_pmc_xml_bytes("PMC1111111", good_xml)
@@ -1624,6 +1708,50 @@ def run_pmc04_regression_test() -> None:
     p_op = parse_pmc_xml_bytes("PMC_OPS", op_xml)
     sel_op = select_first_recoverable_results_anchor(p_op)
     assert sel_op["status"] == "decidable", f"Clinical operators <65 vs >65 falsely collapsed as ambiguous: {sel_op}"
+
+    # Round-6 P2-6a: Shared caption_body listing BOTH strata ('Prespecified age strata: <65 and >65 years')
+    # must NOT erase distinct titles in EITHER select_first_recoverable_results_anchor OR collect_all_recoverable_results_anchors!
+    op_shared_body_xml = b"""<article><front><article-meta><title-group><article-title>Age Ops Shared Body</article-title></title-group>
+    <permissions><license><license-p>CC BY 4.0</license-p></license></permissions></article-meta></front>
+    <body><sec><title>Results</title>
+    <p>Adverse events stratified for participants with age &lt;65 years are reported in <xref ref-type="table" rid="t1">Table 1</xref>.</p>
+    <table-wrap id="t1"><label>Table 1</label><caption><title>Summary of treatment-emergent adverse events across all enrolled clinical trial participants stratified by subgroup age &lt;65 years during follow-up</title><p>Prespecified age strata: &lt;65 and &gt;65 years.</p></caption>
+    <table><thead><tr><th>Event</th><th>Count</th></tr></thead><tbody><tr><td>Headache</td><td>5</td></tr><tr><td>Nausea</td><td>3</td></tr><tr><td>Fatigue</td><td>2</td></tr></tbody></table></table-wrap>
+    <table-wrap id="t2"><label>Table 2</label><caption><title>Summary of treatment-emergent adverse events across all enrolled clinical trial participants stratified by subgroup age &gt;65 years during follow-up</title><p>Prespecified age strata: &lt;65 and &gt;65 years.</p></caption>
+    <table><thead><tr><th>Event</th><th>Count</th></tr></thead><tbody><tr><td>Headache</td><td>5</td></tr><tr><td>Nausea</td><td>3</td></tr><tr><td>Fatigue</td><td>2</td></tr></tbody></table></table-wrap>
+    </sec></body></article>"""
+    p_opsb = parse_pmc_xml_bytes("PMC_OPSB", op_shared_body_xml)
+    assert select_first_recoverable_results_anchor(p_opsb)["status"] == "decidable"
+    assert len(collect_all_recoverable_results_anchors(p_opsb)) == 1
+
+    # Round-6 P2-6b: Changing ONLY a caption_body significance threshold (p < 0.05 vs p < 0.01)
+    # must NOT make an unqualified falls anchor decidable!
+    pval_only_xml = b"""<article><front><article-meta><title-group><article-title>Pval Only</article-title></title-group>
+    <permissions><license><license-p>CC BY 4.0</license-p></license></permissions></article-meta></front>
+    <body><sec><title>Results</title>
+    <p>Falls occurred across the trial arms during follow-up as summarized in <xref ref-type="table" rid="t1">Table 1</xref>.</p>
+    <table-wrap id="t1"><label>Table 1</label><caption><title>Summary of falls across randomized clinical trial arms during follow-up</title><p>Statistical significance was defined as p &lt; 0.05.</p></caption>
+    <table><thead><tr><th>Event</th><th>Count</th></tr></thead><tbody><tr><td>Falls</td><td>12</td></tr><tr><td>Fractures</td><td>3</td></tr><tr><td>Hospitalizations</td><td>2</td></tr></tbody></table></table-wrap>
+    <table-wrap id="t2"><label>Table 2</label><caption><title>Summary of falls across randomized clinical trial arms during follow-up</title><p>Statistical significance was defined as p &lt; 0.01.</p></caption>
+    <table><thead><tr><th>Event</th><th>Count</th></tr></thead><tbody><tr><td>Falls</td><td>12</td></tr><tr><td>Fractures</td><td>3</td></tr><tr><td>Hospitalizations</td><td>2</td></tr></tbody></table></table-wrap>
+    </sec></body></article>"""
+    p_pval = parse_pmc_xml_bytes("PMC_PVAL", pval_only_xml)
+    assert select_first_recoverable_results_anchor(p_pval)["status"] != "decidable", "p < 0.05 vs p < 0.01 falsely made unqualified falls anchor decidable!"
+    assert len(collect_all_recoverable_results_anchors(p_pval)) == 0
+
+    # Round-5 P2-5 regression: distinct age cutoff in caption_body when anchor mentions age <65 MUST remain decidable!
+    body_age_xml = b"""<article><front><article-meta><title-group><article-title>Body Age</article-title></title-group>
+    <permissions><license><license-p>CC BY 4.0</license-p></license></permissions></article-meta></front>
+    <body><sec><title>Results</title>
+    <p>Falls in older trial participants stratified by age &lt;65 years are summarized in <xref ref-type="table" rid="t1">Table 1</xref>.</p>
+    <table-wrap id="t1"><label>Table 1</label><caption><title>Summary of falls across randomized clinical trial arms during follow-up</title><p>Subgroup analysis for participants with age &lt;65 years.</p></caption>
+    <table><thead><tr><th>Event</th><th>Count</th></tr></thead><tbody><tr><td>Falls</td><td>12</td></tr><tr><td>Fractures</td><td>3</td></tr><tr><td>Hospitalizations</td><td>2</td></tr></tbody></table></table-wrap>
+    <table-wrap id="t2"><label>Table 2</label><caption><title>Summary of falls across randomized clinical trial arms during follow-up</title><p>Subgroup analysis for participants with age &gt;65 years.</p></caption>
+    <table><thead><tr><th>Event</th><th>Count</th></tr></thead><tbody><tr><td>Falls</td><td>12</td></tr><tr><td>Fractures</td><td>3</td></tr><tr><td>Hospitalizations</td><td>2</td></tr></tbody></table></table-wrap>
+    </sec></body></article>"""
+    p_body_age = parse_pmc_xml_bytes("PMC_BODY_AGE", body_age_xml)
+    assert select_first_recoverable_results_anchor(p_body_age)["status"] == "decidable"
+    assert len(collect_all_recoverable_results_anchors(p_body_age)) == 1
 
     # Verify Astra's identical-distractor AND trailing-period near-duplicate decidability probes on PMC11356300 (S1)
     pmc11356300_xml = pathlib.Path("/Users/yurui/Desktop/phd-compositional-evidence/wing2-pmc/dev50/raw_xml/PMC11356300.xml")
