@@ -128,6 +128,18 @@ EPISODE_COUNT_Q_RE = re.compile(
     r"\b(?:number\s+of|count\s+of|frequency\s+of|total)\s+(?:[a-z0-9\-]+\s+){0,4}(?:episodes?|events?|occurrences?|bouts?)\b",
     re.I,
 )
+MENTAL_HEALTH_Q_RE = re.compile(
+    r"\b(?:mental\s+health|depress(?:ion|ive)|anxiety|suicid(?:al|e)|hopelessness|ptsd|"
+    r"psychiatr(?:ic|y)|psychological\s+(?:distress|outcomes?|symptoms?|well[- ]?being))\b",
+    re.I,
+)
+MENTAL_HEALTH_TABLE_RE = re.compile(
+    r"\b(?:mental\s+health|mental\s+well|depress\w*|anxiet\w*|anxious|hopeless\w*|"
+    r"self[- ]?concept|self[- ]?esteem|psycholog\w*|psychiatr\w*|psychosocial|"
+    r"phq[- ]?\d*|gad[- ]?\d*|bdi|ces[- ]?d|well[- ]?being|distress|stress|ptsd|"
+    r"suicid\w*|mood|mindfulness|affective|beck['’]?s?)\b",
+    re.I,
+)
 
 # Independently signed frozen cohort digests from wing2-pmc/frame/ (P1-E4 & P1-S6)
 LOCKED_COHORT_REGISTRY: dict[str, dict[str, Any]] = {
@@ -783,6 +795,14 @@ def _check_baseline_vs_outcome_contradiction(
                 r"\b(?:episodes?|events?|occurrences?|bouts?)\b", full_lbl, re.I
             ):
                 return "unit_of_analysis_contradiction_episodes_vs_grade_rate"
+
+    # 2b. Clinical outcome-domain contradiction: query asks explicitly for mental-health outcomes
+    # while candidate table's caption, headers, and row labels report zero mental-health measures
+    # (e.g., a companion family-functioning mediator table without mental-health endpoints).
+    if MENTAL_HEALTH_Q_RE.search(q0) and not re.search(r"\bfamily\s+(?:functioning|cohesion|communication)\b", q0, re.I):
+        for full_lbl in label_texts:
+            if not MENTAL_HEALTH_TABLE_RE.search(full_lbl):
+                return "endpoint_domain_contradiction_mental_health_absent"
 
     # 3. Baseline-demographics vs statistical-test / efficacy-outcome contradiction
     q_is_baseline = authored_frame == "baseline_characteristics" or bool(BASELINE_FRAME_RE.search(q0))
