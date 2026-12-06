@@ -69,6 +69,7 @@ const SUPPORTED_PREPARATION_TEMPLATES = new Set([
   'hf-jobs-roundtrip-diagnostic@v1',
   'paper1-clef-tar-order-preservation@v1',
   'paper1-clef-tar-order-preservation@v2',
+  'wing2-pmc-gate1ab@v1',
 ]);
 
 function classifyAxisA(
@@ -656,6 +657,7 @@ export async function buildExperimentAndWritingProjection(
   const expectedProvider =
     templateId === 'paper1-clef-tar-order-preservation@v1'
     || templateId === 'paper1-clef-tar-order-preservation@v2'
+    || templateId === 'wing2-pmc-gate1ab@v1'
       ? 'local_process'
       : 'hf_jobs';
   const activeAuthRows = authorizations.filter(

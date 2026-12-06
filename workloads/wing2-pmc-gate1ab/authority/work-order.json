@@ -1,0 +1,80 @@
+{
+  "implementation_project_id": "${IMPLEMENTATION_PROJECT_ID}",
+  "hf_namespace": "${HF_NAMESPACE}",
+  "admission": {
+    "branch_key": "wing2-pmc-gate1ab-v1",
+    "branch_frame": {
+      "frame_schema_version": "v1",
+      "display_name": "Wing 2 PMC Gate 1A/1B 3-Arm Paired Deployment & r-Axis Experiment",
+      "scientific_intent": "Measure Gate 1A natural cross-passage structure prevalence, Gate 1B equal-read-budget (B_read=4, k_out=2) paired deployment gain Delta_deploy (Arm 1 frontier follow minus Arm 3 single-step rewrite) and mechanistic Delta_mech (Arm 1 minus Arm 2 mismatched donor), plus independent r=0..6 reread budget sweeps on strictly CC-BY zero-leakage PMC clinical trials.",
+      "comparison_role": "primary",
+      "parent_branch_key": null
+    },
+    "work_order_revision": {
+      "work_order_schema_version": "v2",
+      "title": "Wing 2 PMC Gate 1A/1B: Zero-Leakage 3-Arm Paired Frontier Follow Experiment",
+      "objective": "Execute 3 paired local_process cells (arm1-frontier-follow, arm2-mismatched-donor, arm3-single-step-rewrite) with pinned local Qwen2.5-7B-Instruct-4bit and frozen ONNX encoders, sealing Gate 1A Wilson CIs, Gate 1B exact Shan-Wang paired CIs, and r=0..6 reread curves.",
+      "readiness_attestation_id": "${READINESS_ATTESTATION_ID}",
+      "readiness_attestation_hash": "${READINESS_ATTESTATION_HASH}",
+      "asset_dependencies": "${ASSET_DEPENDENCIES}",
+      "execution_bundle": "${EXECUTION_BUNDLE_REF}",
+      "resource_snapshot": {
+        "cpu_cores": 4,
+        "memory_mb": 16384,
+        "execution_flavor": "local-mps"
+      },
+      "run_policy": {
+        "max_attempts_per_cell": 1,
+        "timeout_seconds": 3600
+      }
+    },
+    "exact_cells": [
+      {
+        "cell_key": "arm1-frontier-follow",
+        "seed": 42,
+        "repeat_index": 0,
+        "parameters": [],
+        "required_result_contract": {
+          "metrics": [
+            {
+              "metric_definition": "${METRIC_REF}",
+              "required_cardinality": 1
+            }
+          ],
+          "artifacts": []
+        }
+      },
+      {
+        "cell_key": "arm2-mismatched-donor",
+        "seed": 42,
+        "repeat_index": 0,
+        "parameters": [],
+        "required_result_contract": {
+          "metrics": [
+            {
+              "metric_definition": "${METRIC_REF}",
+              "required_cardinality": 1
+            }
+          ],
+          "artifacts": []
+        }
+      },
+      {
+        "cell_key": "arm3-single-step-rewrite",
+        "seed": 42,
+        "repeat_index": 0,
+        "parameters": [],
+        "required_result_contract": {
+          "metrics": [
+            {
+              "metric_definition": "${METRIC_REF}",
+              "required_cardinality": 1
+            }
+          ],
+          "artifacts": []
+        }
+      }
+    ],
+    "business_idempotency_key": "wing2-pmc-gate1ab-admission-v1"
+  }
+}

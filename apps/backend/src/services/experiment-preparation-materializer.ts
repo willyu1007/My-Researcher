@@ -57,7 +57,9 @@ export class ExperimentPreparationMaterializer {
       : intent.template_id === 'paper1-clef-tar-order-preservation@v1'
         || intent.template_id === 'paper1-clef-tar-order-preservation@v2'
         ? 'Paper 1 CLEF TAR local preparation'
-        : 'HF workflow diagnostic';
+        : intent.template_id === 'wing2-pmc-gate1ab@v1'
+          ? 'Wing 2 PMC Gate 1A/1B local preparation'
+          : 'HF workflow diagnostic';
     await this.options.bundles.putDraft({ bundle_key: bundleKey, display_name: displayName,
       draft_content: content, expected_draft_version: null });
     const bundle = await this.options.bundles.freezeActiveRevision({ bundle_key: bundleKey, expected_draft_version: 1 });

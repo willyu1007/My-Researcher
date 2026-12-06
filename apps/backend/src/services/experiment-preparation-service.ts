@@ -71,7 +71,9 @@ export class ExperimentPreparationService {
         : intent.template_id === 'paper1-clef-tar-order-preservation@v1'
           || intent.template_id === 'paper1-clef-tar-order-preservation@v2'
           ? 'Offline L2+L3 fixed-document shared-pool benchmark on CLEF 2017 TAR with frozen local encoders; no external live-index throughput or cross-domain generalization claim.'
-          : 'Synthetic workflow diagnostic only; no scientific contract, research result or model-quality claim. Cancellation is expected, not a successful scientific batch.',
+          : intent.template_id === 'wing2-pmc-gate1ab@v1'
+            ? 'Zero-leakage PMC Open Access CC-BY clinical trial benchmark with pinned local MLX Qwen2.5-7B-Instruct-4bit and frozen ONNX encoders; single-paper prevalence and paired 3-arm verdicts remain strictly scoped to the frozen partition (D50 calibration or C400 confirmation).'
+            : 'Synthetic workflow diagnostic only; no scientific contract, research result or model-quality claim. Cancellation is expected, not a successful scientific batch.',
         'Preparing assets does not grant HF or LLM spending authority.'] };
     return { ...body, preview_hash: hashExperimentPreparation(body) };
   }

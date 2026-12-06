@@ -1,0 +1,80 @@
+{
+  "asset_type": "EvaluationProtocol",
+  "logical_id": "wing2-pmc-gate1ab-v1",
+  "draft_content": {
+    "schema_version": "v2",
+    "protocol_key": "wing2-pmc-gate1ab-v1",
+    "display_name": "Phase 28A Wing 2 PMC Gate 1A/1B 3-Arm Paired Protocol (B_read=4, k_out=2, epsilon=0.05)",
+    "benchmark_dependency": "${BENCHMARK_REF}",
+    "metric_dependencies": [
+      "${METRIC_REF}"
+    ],
+    "required_rules": [
+      {
+        "rule_id": "wing2-gate1b-exact-topk-hit",
+        "rule_type": "metric_contract@v1",
+        "metric_definition": "${METRIC_REF}",
+        "metric_key": "gate1b_exact_topk_hit_ppm",
+        "required_cardinality": 1,
+        "split_key": "pmc_eval",
+        "value_type": "number",
+        "unit": "ppm",
+        "finite_required": true
+      }
+    ],
+    "scientific_contract": {
+      "schema_version": "ExperimentFoundationScientificProtocol@v1",
+      "observation_slots": [
+        {
+          "observation_key": "wing2_gate1b_exact_topk_hit_ppm",
+          "ordinal": 1,
+          "metric_key": "gate1b_exact_topk_hit_ppm",
+          "split_key": "pmc_eval",
+          "value_type": "number",
+          "unit": "ppm",
+          "statistic": {
+            "kind": "proportion"
+          },
+          "uncertainty": {
+            "kind": "none"
+          }
+        }
+      ],
+      "artifact_slots": [],
+      "comparison_rules": [
+        {
+          "comparison_key": "delta_deploy_arm1_minus_arm3",
+          "ordinal": 1,
+          "left_cell_ordinal": 1,
+          "right_cell_ordinal": 3,
+          "observation_key": "wing2_gate1b_exact_topk_hit_ppm",
+          "effect_kind": "absolute_difference",
+          "direction": "higher_is_support",
+          "support_min": 50000,
+          "contradiction_max": -50000,
+          "uncertainty_policy": {
+            "kind": "not_required_by_protocol"
+          }
+        },
+        {
+          "comparison_key": "delta_mech_arm1_minus_arm2",
+          "ordinal": 2,
+          "left_cell_ordinal": 1,
+          "right_cell_ordinal": 2,
+          "observation_key": "wing2_gate1b_exact_topk_hit_ppm",
+          "effect_kind": "absolute_difference",
+          "direction": "higher_is_support",
+          "support_min": 50000,
+          "contradiction_max": -50000,
+          "uncertainty_policy": {
+            "kind": "not_required_by_protocol"
+          }
+        }
+      ],
+      "primary_comparison_key": "delta_deploy_arm1_minus_arm3",
+      "decision_if_positive": "Point deployment gain Arm 1 - Arm 3 >= +5.0pp observed; confirm final Table 4-8 4-way Gate 1B verdict strictly from the sealed Shan-Wang exact paired 95% CI and precision condition E in the hashed Wing 2 scientific evidence artifact.",
+      "decision_if_negative": "Point deployment harm Arm 1 - Arm 3 <= -5.0pp observed; confirm final Table 4-8 4-way Gate 1B verdict strictly from the sealed Shan-Wang exact paired 95% CI in the hashed Wing 2 scientific evidence artifact.",
+      "decision_if_inconclusive": "Point deployment difference within [-5.0pp, +5.0pp]; confirm practical equivalence vs statistical undecided strictly from the sealed Shan-Wang exact paired 95% CI, R_min reliability gate, and precision condition E in the hashed Wing 2 scientific evidence artifact."
+    }
+  }
+}

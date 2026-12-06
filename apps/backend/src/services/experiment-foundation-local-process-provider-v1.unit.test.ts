@@ -40,6 +40,7 @@ import {
   preparationSemanticPlan,
   preparationTemplateHash,
 } from './experiment-preparation-template.js';
+import { computeExpectedCp1InputManifest } from './paper-implementation-audit-checkpoint-service.js';
 import { InMemoryExperimentFoundationV2Repository } from '../repositories/in-memory-experiment-foundation-v2-repository.js';
 import { InMemoryExperimentFoundationExecutionBundleV2Repository } from '../repositories/in-memory-experiment-foundation-execution-bundle-v2-repository.js';
 import { ExperimentFoundationV2Service } from './experiment-foundation-v2-service.js';
@@ -554,5 +555,79 @@ test('paper1-clef-tar-order-preservation@v2 preparation template materializes va
   const materializer = new ExperimentPreparationMaterializer({ assetRepository: assetRepo, assets, bundles });
   const materialized = await materializer.materialize(intent, design, 'paper1-v2-unit-materialize', plan.hash, async () => {});
   assert.equal(materialized.request.exact_cells.length, 5);
+  assert.match(materialized.resolved_materials_hash, /^sha256:[a-f0-9]{64}$/u);
+});
+
+test('wing2-pmc-gate1ab@v1 preparation template materializes valid v4 bundle, 3-cell WorkOrder, and CP-1 manifest', async () => {
+  const repoRoot = path.resolve(import.meta.dirname, '../../../../');
+  const codeDigest = computeLocalArtifactDigestV1(
+    path.join(repoRoot, 'workloads/wing2-pmc-gate1ab/code'),
+  );
+  // Use committed authority files as deterministic checksum fixtures so CI stays independent of gitignored data/.
+  const corpusManifest = computeLocalChecksumManifestV1(
+    path.join(repoRoot, 'workloads/wing2-pmc-gate1ab/authority/datasets.json'),
+  );
+  const vocabManifest = computeLocalChecksumManifestV1(
+    path.join(repoRoot, 'workloads/wing2-pmc-gate1ab/authority/protocol.json'),
+  );
+  const templateHash = preparationTemplateHash('wing2-pmc-gate1ab@v1');
+  assert.match(templateHash, /^sha256:[a-f0-9]{64}$/u);
+  const design = {
+    title: 'Wing 2 PMC Gate 1A/1B D50 Calibration',
+    objective: 'Evaluate Gate 1A prevalence, Gate 1B 3-arm paired frontier follow, and r=0..6 reread budget sweeps.',
+    scientific_intent: 'Compare Arm 1 frontier follow vs Arm 3 single-step rewrite (primary Delta_deploy) and Arm 2 mismatched donor (secondary Delta_mech).',
+  };
+  const intent = {
+    template_id: 'wing2-pmc-gate1ab@v1' as const,
+    branch_key: 'wing2-pmc-gate1ab-dev50',
+    source: {
+      kind: 'human_authored' as const,
+      design,
+    },
+    assertion_refs: [{ ref_type: 'motive_assertion', ref_id: 'assert-wing2-1' }],
+    execution_intent: 'prepare_only' as const,
+    materials: {
+      code_relative_path: 'workloads/wing2-pmc-gate1ab/code',
+      code_digest: codeDigest,
+      corpus_relative_path: 'workloads/wing2-pmc-gate1ab/authority/datasets.json',
+      corpus_checksum_manifest: corpusManifest,
+      vocab_relative_path: 'workloads/wing2-pmc-gate1ab/authority/protocol.json',
+      vocab_checksum_manifest: vocabManifest,
+      python_version: '3.12',
+      data_policy: {
+        schema_version: 'v1' as const,
+        policy_key: 'wing2-pmc-ccby-terms',
+        display_name: 'NCBI PMC Open Access strict CC-BY 4.0',
+        license_expression: 'CC-BY-4.0',
+        access_level: 'open' as const,
+        source_terms_uri: 'https://pmc.ncbi.nlm.nih.gov/tools/openftlist/',
+        redistribution_allowed: true,
+        commercial_use_allowed: true,
+        use_constraints: ['Verified CC-BY 4.0 PMC XML only; zero external LLM API spend.'],
+      },
+    },
+    resources: { execution_flavor: 'local-mps' as const, timeout_seconds: 3600 },
+  };
+  const cp1Expected = computeExpectedCp1InputManifest(intent);
+  assert.match(cp1Expected.expected_manifest_digest, /^sha256:[a-f0-9]{64}$/u);
+  assert.equal(cp1Expected.required_check_codes.length, 4);
+  assert.equal(cp1Expected.required_component_digests.corpus_manifest, `sha256:${corpusManifest.aggregate_checksum}`);
+  assert.equal(cp1Expected.required_component_digests.vocab_manifest, `sha256:${vocabManifest.aggregate_checksum}`);
+
+  const plan = preparationSemanticPlan(intent, design);
+  assert.equal(plan.graph.execution_bundle.execution_bundle_schema_version, 'v4');
+  assert.equal(plan.graph.admission.exact_cells.length, 3);
+  assert.deepEqual(
+    plan.graph.admission.exact_cells.map((c: { cell_key: string }) => c.cell_key),
+    ['arm1-frontier-follow', 'arm2-mismatched-donor', 'arm3-single-step-rewrite'],
+  );
+  const assetRepo = new InMemoryExperimentFoundationV2Repository();
+  const assets = new ExperimentFoundationV2Service(assetRepo);
+  const bundles = new ExperimentFoundationExecutionBundleV2Service({
+    repository: new InMemoryExperimentFoundationExecutionBundleV2Repository(),
+  });
+  const materializer = new ExperimentPreparationMaterializer({ assetRepository: assetRepo, assets, bundles });
+  const materialized = await materializer.materialize(intent, design, 'wing2-unit-materialize', plan.hash, async () => {});
+  assert.equal(materialized.request.exact_cells.length, 3);
   assert.match(materialized.resolved_materials_hash, /^sha256:[a-f0-9]{64}$/u);
 });

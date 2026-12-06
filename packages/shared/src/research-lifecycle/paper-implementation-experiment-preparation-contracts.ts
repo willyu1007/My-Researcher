@@ -58,11 +58,15 @@ export interface Paper1ClefTarExperimentPreparationIntent extends Paper1ClefTarE
 export interface Paper1ClefTarV2ExperimentPreparationIntent extends Paper1ClefTarExperimentPreparationIntentBase {
   template_id: 'paper1-clef-tar-order-preservation@v2';
 }
+export interface Wing2PmcGate1abExperimentPreparationIntent extends Paper1ClefTarExperimentPreparationIntentBase {
+  template_id: 'wing2-pmc-gate1ab@v1';
+}
 export type ExperimentPreparationIntent =
   | AgNewsExperimentPreparationIntent
   | DiagnosticExperimentPreparationIntent
   | Paper1ClefTarExperimentPreparationIntent
-  | Paper1ClefTarV2ExperimentPreparationIntent;
+  | Paper1ClefTarV2ExperimentPreparationIntent
+  | Wing2PmcGate1abExperimentPreparationIntent;
 export interface ExperimentPreparationPreview {
   implementation_project_id: string;
   validation_cycle_id: string;
@@ -179,7 +183,13 @@ export const experimentPreparationIntentSchema = { anyOf: [agNewsPreparationInte
 }, {
   ...agNewsPreparationIntentSchema,
   properties: { ...agNewsPreparationIntentSchema.properties,
-    template_id: { enum: ['paper1-clef-tar-order-preservation@v1', 'paper1-clef-tar-order-preservation@v2'] },
+    template_id: {
+      enum: [
+        'paper1-clef-tar-order-preservation@v1',
+        'paper1-clef-tar-order-preservation@v2',
+        'wing2-pmc-gate1ab@v1',
+      ],
+    },
     materials: {
       type: 'object',
       additionalProperties: false,

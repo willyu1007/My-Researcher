@@ -1,0 +1,21 @@
+[
+  {
+    "asset_type": "DataPolicy",
+    "logical_id": "wing2-pmc-ccby-terms",
+    "draft_content": {
+      "schema_version": "v1",
+      "policy_key": "wing2-pmc-ccby-terms",
+      "display_name": "NCBI PMC Open Access strict CC-BY 4.0 + PubMed clinical trial metadata",
+      "license_expression": "CC-BY-4.0",
+      "access_level": "open",
+      "source_terms_uri": "https://pmc.ncbi.nlm.nih.gov/tools/openftlist/",
+      "redistribution_allowed": true,
+      "commercial_use_allowed": true,
+      "use_constraints": [
+        "Strictly restricted to verified CC-BY 4.0 PMC Open Access JATS XML clinical trial articles.",
+        "Zero external commercial LLM API calls; local pinned MLX Qwen2.5-7B-Instruct-4bit and local ONNX encoders only.",
+        "Strict anti-snooping isolation between D50 calibration, C400 confirmation, and disjoint reserve pool."
+      ]
+    }
+  }
+]

@@ -1,0 +1,16 @@
+{
+  "asset_type": "MetricDefinition",
+  "logical_id": "wing2-gate1b-exact-topk-hit-ppm",
+  "draft_content": {
+    "schema_version": "v1",
+    "metric_key": "gate1b_exact_topk_hit_ppm",
+    "display_name": "Gate 1B exact top-k_out target evidence hit rate at B_read=4 (ppm)",
+    "direction": "higher_is_better",
+    "value_type": "number",
+    "unit": "ppm",
+    "evaluator_binding": {
+      "evaluator_key": "wing2-pmc-gate1ab",
+      "evaluator_version": "v1"
+    }
+  }
+}

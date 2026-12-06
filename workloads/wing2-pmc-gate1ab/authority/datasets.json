@@ -1,0 +1,60 @@
+[
+  {
+    "asset_type": "Dataset",
+    "logical_id": "wing2-pmc-parsed-corpus",
+    "draft_content": {
+      "schema_version": "v1",
+      "dataset_key": "wing2-pmc-parsed-corpus",
+      "display_name": "Wing 2 PMC Open Access CC-BY 2024-2025 Zero-Leak Parsed Clinical Trial Corpus",
+      "version_label": "wing2-pmc-gate1ab-v1",
+      "dataset_role": "corpus",
+      "source_identity": {
+        "source_name": "NCBI PubMed [pt] Clinical Trial/RCT intersect PMC CC-BY Open Access XML",
+        "source_revision": "${CORPUS_DIGEST}",
+        "source_uri": "local://${CORPUS_RELATIVE_PATH}"
+      },
+      "checksum_manifest": "${CORPUS_CHECKSUM_MANIFEST}",
+      "split_protocol": {
+        "protocol_version": "v1",
+        "splits": [
+          {
+            "ordinal": 1,
+            "split_key": "pmc_eval",
+            "split_role": "test",
+            "source_selector": "Deterministic SHA-256 hash-permuted disjoint partition from 15,333-article CC-BY mother frame (Cycle 1: D50 calibration across 50 distinct journals; Cycle 2: locked C400 confirmation)."
+          }
+        ]
+      },
+      "data_policy": "${WING_TWO_POLICY_REF}"
+    }
+  },
+  {
+    "asset_type": "Dataset",
+    "logical_id": "wing2-pmc-protocol-models",
+    "draft_content": {
+      "schema_version": "v1",
+      "dataset_key": "wing2-pmc-protocol-models",
+      "display_name": "Wing 2 Frozen Protocol, Clinical Atom/h_Rel Rulebook, and Pinned Local Model Manifest",
+      "version_label": "wing2-pmc-protocol-v1",
+      "dataset_role": "query_workload",
+      "source_identity": {
+        "source_name": "Phase 28A Frozen Protocol + Pinned mlx-community/Qwen2.5-7B-Instruct-4bit Manifest",
+        "source_revision": "${VOCAB_DIGEST}",
+        "source_uri": "local://${VOCAB_RELATIVE_PATH}"
+      },
+      "checksum_manifest": "${VOCAB_CHECKSUM_MANIFEST}",
+      "split_protocol": {
+        "protocol_version": "v1",
+        "splits": [
+          {
+            "ordinal": 1,
+            "split_key": "pmc_eval",
+            "split_role": "test",
+            "source_selector": "Pre-registered blinded 2-stage q_0 templates, non-circular anchor-only atom/h_Rel rules, and pinned local MLX/ONNX model checksums."
+          }
+        ]
+      },
+      "data_policy": "${WING_TWO_POLICY_REF}"
+    }
+  }
+]

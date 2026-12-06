@@ -1,0 +1,12 @@
+{
+  "asset_type": "Benchmark",
+  "logical_id": "wing2-pmc-gate1ab-v1",
+  "draft_content": {
+    "schema_version": "v1",
+    "benchmark_key": "wing2-pmc-gate1ab-v1",
+    "display_name": "Wing 2 PMC Gate 1A/1B Zero-Leakage Cross-Passage Evidence Benchmark (3-Arm, r-Axis)",
+    "description": "Zero-leakage PMC Open Access CC-BY clinical trial benchmark evaluating Gate 1A natural structure prevalence, Gate 1B equal-read-budget (B_read=4, k_out=2) 3-arm paired frontier follow vs mismatched donor vs single-step rewrite under pinned local Qwen2.5-7B-Instruct-4bit + 3 frozen ONNX encoders + BM25, and independent r=0..6 reread budget sweeps.",
+    "corpus_dataset": "${CORPUS_DATASET_REF}",
+    "query_workload_dataset": "${VOCAB_DATASET_REF}"
+  }
+}
