@@ -762,6 +762,72 @@ def select_first_recoverable_results_anchor(parsed: dict) -> dict:
     }
 
 
+def collect_all_recoverable_results_anchors(parsed: dict) -> list[dict]:
+    """Return ALL post-mask-recoverable, anti-ambiguity-verified Results paragraphs in natural XML order.
+    Uses the exact same recoverability, lexical grounding, and post-mask indistinguishability rules
+    as select_first_recoverable_results_anchor (so element [0] is identically the Gate 1A anchor!).
+    """
+    if not parsed.get("has_body") or not parsed.get("has_results_section"):
+        return []
+    unit_by_uid = {u["uid"]: u for u in parsed["units"]}
+    all_tables = [u["uid"] for u in parsed["units"] if u["kind"] == "table"]
+    if len(all_tables) < 2:
+        return []
+    table_sigs = {uid: _normalized_table_signature(unit_by_uid[uid]) for uid in all_tables}
+    table_toks_map = {uid: set(content_tokens(unit_by_uid[uid]["masked_text"])) for uid in all_tables}
+    results_paras = [u for u in parsed["units"] if u["kind"] == "paragraph" and u["in_results"]]
+
+    valid_anchors: list[dict] = []
+    for p in results_paras:
+        if not p["xrefs"] or p["unresolved_rids"] or not p["resolved_target_uids"]:
+            continue
+        targets = p["resolved_target_uids"]
+        if not all(t in unit_by_uid and unit_by_uid[t]["kind"] == "table" for t in targets):
+            continue
+        anchor_toks = set(content_tokens(p["masked_text"]))
+        clean_anchor_len = len(re.sub(r"\[(?:XREF|CITE|NUM|LABEL|REF|PTR)\]|\s+", " ", p["masked_text"]).strip())
+        if clean_anchor_len < 40 or len(anchor_toks) < 4:
+            continue
+        if any(len(table_toks_map.get(t, set())) < 3 for t in targets):
+            continue
+        target_set = set(targets)
+        ambiguous = False
+        for t in targets:
+            t_sig = table_sigs[t]
+            t_toks = table_toks_map[t]
+            t_cap = (unit_by_uid[t].get("table_zones") or {}).get("caption_title", "").strip().lower()
+            for d in all_tables:
+                if d in target_set:
+                    continue
+                if t_sig == table_sigs[d]:
+                    ambiguous = True
+                    break
+                d_toks = table_toks_map[d]
+                jacc = len(t_toks & d_toks) / max(1, len(t_toks | d_toks))
+                d_cap = (unit_by_uid[d].get("table_zones") or {}).get("caption_title", "").strip().lower()
+                if jacc >= 0.98 and t_cap == d_cap:
+                    ambiguous = True
+                    break
+            if ambiguous:
+                break
+        if ambiguous:
+            continue
+        anchor_context_toks = anchor_toks | set(content_tokens(p.get("masked_section", "")))
+        if any(len(anchor_context_toks & table_toks_map[t]) == 0 for t in targets):
+            continue
+        valid_anchors.append(
+            {
+                "anchor_uid": p["uid"],
+                "anchor_section": p["masked_section"],
+                "target_uids": targets,
+                "n_targets": len(targets),
+                "gate_pool_uids": all_tables,
+                "gate_pool_size": len(all_tables),
+            }
+        )
+    return valid_anchors
+
+
 # ---------------------------------------------------------------------------
 # 4. Non-Circular A-Priori h_Rel(q, d) (Query-Only Parser + Candidate-Only Parser)
 # ---------------------------------------------------------------------------

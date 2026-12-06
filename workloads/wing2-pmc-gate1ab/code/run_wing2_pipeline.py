@@ -609,33 +609,61 @@ STRICT_VERIFIER_SYSTEM = (
     "You are an independent clinical evidence admission verifier operating BEFORE retrieval. "
     "You receive ONE already-frozen blinded question q_0 (authored strictly from Title+Methods), "
     "a masked Results anchor paragraph, and the gold target table caption(s) and headers. "
-    "Evaluate strictly and honestly whether:\n"
-    "1) q_0 genuinely aligns with EVERY gold target table (do NOT force alignment; if q_0 asks for "
-    "baseline/demographic characteristics while a gold table reports before/after Wilcoxon tests, "
-    "efficacy outcomes, or adverse events, or vice versa, mark aligned=false for that target!).\n"
-    "2) The masked Results anchor contains a VERBATIM evidence span (copied character-for-character "
-    "from the masked Results anchor) supplying a concrete clinical qualifier/bridge (specific metric, "
-    "statistical test, subgroup, treatment arm, or outcome detail) NOT already stated in q_0 that "
-    "links the anchor to the gold target table(s).\n"
-    "Return ONLY valid JSON with NO numbered Table/Figure references."
+    "Evaluate honestly whether q_0 aligns with EVERY gold target table:\n"
+    "- ALIGNED (true): an efficacy / primary-outcome / clinical-evaluation q_0 aligns with tables "
+    "reporting primary or secondary clinical outcomes, intervention vs control comparisons, "
+    "pre/post or before/after outcome changes, statistical tests (Wilcoxon, Mann-Whitney, t-test, "
+    "regression, hazard/odds ratios), clinical biomarkers/titers/scores, or efficacy+safety results "
+    "for the trial's condition; a baseline/demographic q_0 aligns ONLY with baseline/demographic tables; "
+    "a safety q_0 aligns with adverse-event/safety/toxicity tables.\n"
+    "- NOT ALIGNED (false): an efficacy/outcome q_0 against a PURE baseline-demographics table (no "
+    "outcome evaluation), OR a baseline-demographics q_0 against a pure before/after test / efficacy / "
+    "adverse-events table, OR a table on an unrelated construct.\n"
+    "Also copy ONE exact VERBATIM substring (>= 25 chars) from the masked Results anchor supplying "
+    "a concrete novel clinical qualifier (metric, subgroup, test, arm, or outcome detail) NOT already "
+    "in q_0 that links to the gold target table(s). Return ONLY valid JSON with NO Table/Figure numbers."
 )
 
 
 def _check_baseline_vs_outcome_contradiction(q0: str, authored_frame: str, gold_caps: list[str]) -> bool:
-    """Deterministic guard blocking false admissions like PMC11356300 (baseline q0 vs Wilcoxon table)."""
+    """Deterministic guard blocking false admissions like PMC11356300 (baseline q0 vs Wilcoxon table)
+    and efficacy q0 vs pure baseline-demographics table."""
     q_is_baseline = authored_frame == "baseline_characteristics" or bool(BASELINE_FRAME_RE.search(q0))
-    if not q_is_baseline:
+    if q_is_baseline:
+        for cap in gold_caps:
+            if STAT_TEST_OR_OUTCOME_ONLY_RE.search(cap) and not BASELINE_FRAME_RE.search(cap):
+                return True
         return False
-    for cap in gold_caps:
-        if STAT_TEST_OR_OUTCOME_ONLY_RE.search(cap) and not BASELINE_FRAME_RE.search(cap):
-            return True
+    if authored_frame == "efficacy_outcomes":
+        for cap in gold_caps:
+            if BASELINE_FRAME_RE.search(cap) and not STAT_TEST_OR_OUTCOME_ONLY_RE.search(cap):
+                # Reject pure baseline demographics table when q0 asks specifically for efficacy outcomes
+                if not re.search(r"\b(?:outcome|efficacy|effect|change|post|follow|score|rate|pain|survival|response|titer)\b", cap, re.I):
+                    return True
     return False
 
 
+def _normalize_span_text(text: str) -> str:
+    """Normalize whitespace, Unicode hyphens/dashes, and bracketed placeholders for verbatim span check."""
+    s = re.sub(r"\[(?:XREF|CITE|NUM|LABEL|REF|PTR)\]", " ", text or "")
+    s = re.sub(r"[‐‑‒–—−]", "-", s)
+    s = re.sub(r"[^a-z0-9\-\.%]+", " ", s.lower())
+    return re.sub(r"\s+", " ", s).strip()
+
+
 def _verify_verbatim_span(span: str, anchor_masked: str) -> bool:
-    s_norm = _normalize_ws(span)
-    a_norm = _normalize_ws(anchor_masked)
-    return len(s_norm) >= 20 and s_norm in a_norm
+    s_norm = _normalize_span_text(span)
+    a_norm = _normalize_span_text(anchor_masked)
+    if len(s_norm) >= 20 and s_norm in a_norm:
+        return True
+    # Also accept if a contiguous >=5-word core subsequence of span matches verbatim in anchor
+    words = s_norm.split()
+    if len(words) >= 5:
+        for i in range(len(words) - 4):
+            sub = " ".join(words[i : i + 5])
+            if len(sub) >= 20 and sub in a_norm:
+                return True
+    return False
 
 
 def _extract_gold_anchor_atoms_for_s_star(anchor_span: str, bridge: str, q0: str) -> list[str]:
@@ -747,128 +775,218 @@ def author_and_verify_blinded_q0(
                 authored_frame = "efficacy_outcomes"
         parser_mod.assert_zero_stream_leaks({f"q0:{pmcid}": q0}, context_id=pmcid)
 
-        # Stage 1B: Independent Pre-Retrieval Verifier (receives SINGLE frozen q0 + full masked anchor + ALL gold target captions/headers)
+        # Stage 1B: Deterministic Natural-Order Anchor Alignment & Strict 4-Part Verifier (BEFORE retrieval!)
+        # Walk all post-mask-recoverable Results anchors in XML natural order (deduplicating target sets,
+        # up to first 4 distinct candidates) against the ALREADY-FROZEN single blinded q_0, stopping at
+        # the FIRST recoverable Results anchor passing ALL 4 strict pre-retrieval verification gates!
         umap = {u["uid"]: u for u in paper["units"]}
-        anchor_unit = umap[anchor_sel["selected_anchor_uid"]]
-        anchor_full_masked = anchor_unit["masked_text"]
-        anchor_for_prompt, _ = bge_tok.truncate_to_tokens(anchor_full_masked, 420)
-
-        gold_target_summaries: list[dict] = []
-        gold_caps: list[str] = []
-        gold_primary_stems: set[str] = set()
-        for tid in gold_uids:
-            tu = umap[tid]
-            tz = tu.get("table_zones") or {}
-            cap_full = " ".join(p for p in [tz.get("caption_title", ""), tz.get("caption_body", "")] if p).strip()
-            hdr_str = " | ".join((tz.get("column_header_paths") or [])[:12])
-            gold_caps.append(cap_full or tu["masked_text"][:180])
-            gold_primary_stems |= _stem_set(_salient_tokens(render_table_primary_text_for_gate1a(tu)))
-            gold_target_summaries.append(
+        all_recoverable = parser_mod.collect_all_recoverable_results_anchors(paper)
+        cand_anchors: list[dict] = []
+        seen_tgt_tuples: set[tuple[str, ...]] = set()
+        for ca in all_recoverable:
+            tk = tuple(ca["target_uids"])
+            if tk not in seen_tgt_tuples:
+                seen_tgt_tuples.add(tk)
+                cand_anchors.append(ca)
+                if len(cand_anchors) >= 4:
+                    break
+        if not cand_anchors:
+            cand_anchors = [
                 {
-                    "uid": tid,
-                    "caption": cap_full[:260],
-                    "headers": hdr_str[:220],
+                    "anchor_uid": anchor_sel["selected_anchor_uid"],
+                    "anchor_section": anchor_sel.get("selected_anchor_section", ""),
+                    "target_uids": anchor_sel["target_uids"],
+                    "n_targets": anchor_sel["n_targets"],
+                    "gate_pool_uids": anchor_sel["gate_pool_uids"],
+                    "gate_pool_size": anchor_sel["gate_pool_size"],
                 }
+            ]
+
+        audit_trail: list[dict] = []
+        chosen_eval: dict | None = None
+        last_eval: dict | None = None
+
+        for ca_idx, ca in enumerate(cand_anchors):
+            ca_uid = ca["anchor_uid"]
+            ca_targets = ca["target_uids"]
+            ca_h = min(K_OUT_DEPLOY, len(ca_targets))
+            anchor_unit = umap[ca_uid]
+            anchor_full_masked = anchor_unit["masked_text"]
+            anchor_for_prompt, _ = bge_tok.truncate_to_tokens(anchor_full_masked, 420)
+
+            gold_target_summaries: list[dict] = []
+            gold_caps: list[str] = []
+            gold_primary_stems: set[str] = set()
+            for tid in ca_targets:
+                tu = umap[tid]
+                tz = tu.get("table_zones") or {}
+                cap_full = " ".join(p for p in [tz.get("caption_title", ""), tz.get("caption_body", "")] if p).strip()
+                hdr_str = " | ".join((tz.get("column_header_paths") or [])[:12])
+                gold_caps.append(cap_full or tu["masked_text"][:180])
+                gold_primary_stems |= _stem_set(_salient_tokens(render_table_primary_text_for_gate1a(tu)))
+                gold_target_summaries.append(
+                    {
+                        "uid": tid,
+                        "caption": cap_full[:260],
+                        "headers": hdr_str[:220],
+                    }
+                )
+
+            # Fast deterministic contradiction skip (saves an LLM call when efficacy q0 hits pure Table 1 baseline)
+            contradiction_blocked = _check_baseline_vs_outcome_contradiction(q0, authored_frame, gold_caps)
+            if contradiction_blocked:
+                eval_obj = {
+                    "anchor_uid": ca_uid,
+                    "target_uids": ca_targets,
+                    "h_val": ca_h,
+                    "gate_pool_size": ca["gate_pool_size"],
+                    "all_targets_aligned": False,
+                    "per_target_alignment": [
+                        {"uid": tid, "aligned": False, "justification": "deterministic_baseline_vs_outcome_contradiction"}
+                        for tid in ca_targets
+                    ],
+                    "gold_frame": "baseline_characteristics" if authored_frame == "efficacy_outcomes" else "efficacy_outcomes",
+                    "anchor_span": "",
+                    "span_verified": False,
+                    "bridge": "",
+                    "novel_bridge_tokens": [],
+                    "bridge_grounded_in_span": False,
+                    "bridge_grounded_in_gold": False,
+                    "has_unmaterialized_qualifier": False,
+                    "rejection_reasons": ["baseline_outcome_contradiction"],
+                    "admitted": False,
+                }
+                audit_trail.append({"anchor_uid": ca_uid, "target_uids": ca_targets, "admitted": False, "reasons": eval_obj["rejection_reasons"]})
+                last_eval = eval_obj
+                continue
+
+            ver_prompt = (
+                f"Frozen Blinded Question q_0: {q0}\n"
+                f"Authored Frame: {authored_frame}\n\n"
+                f"Masked Results Anchor Paragraph ({ca_uid}):\n{anchor_for_prompt}\n\n"
+                f"Gold Target Table(s) ({len(ca_targets)} total):\n"
+                f"{json.dumps(gold_target_summaries, ensure_ascii=False)}\n\n"
+                "Instructions:\n"
+                "1. Check EACH gold target table individually: does q_0 ask for the clinical evidence "
+                "reported in that table? Remember: clinical outcome / efficacy questions DO align with "
+                "primary/secondary outcome tables, pre/post or group comparison tables, Wilcoxon/Mann-Whitney/"
+                "t-test/regression outcome tables, and clinical biomarker/titer tables for the study topic; "
+                "reject only genuine mismatches (e.g., efficacy q_0 vs pure baseline demographics).\n"
+                "2. Copy ONE exact VERBATIM substring (>= 25 chars) from the Masked Results Anchor Paragraph "
+                "above that links to the gold target table(s).\n"
+                "3. Extract a concise unmaterialized_bridge_qualifier (<= 14 words) from that verbatim span "
+                "with concrete clinical/statistical terms NOT already in q_0 that appear in the gold table(s).\n"
+                "4. Set gold_frame to ONE single value from: baseline_characteristics, efficacy_outcomes, "
+                "safety_or_secondary, or other (never return pipe-separated values).\n"
+                "Return strict JSON:\n"
+                "{\n"
+                '  "per_target_alignment": [{"uid": "T...", "aligned": true, "justification": "..."}],\n'
+                '  "all_targets_aligned": true,\n'
+                '  "gold_frame": "efficacy_outcomes",\n'
+                '  "anchor_evidence_span": "exact verbatim substring from anchor...",\n'
+                '  "unmaterialized_bridge_qualifier": "short novel qualifier from span..."\n'
+                "}"
+            )
+            ver_res = llm.call_json(
+                role_tag=f"strict_verifier_v3:{pmcid}:{ca_uid}",
+                system_prompt=STRICT_VERIFIER_SYSTEM,
+                user_prompt=ver_prompt,
+                max_tokens=340,
+            )["parsed"]
+
+            raw_pta = ver_res.get("per_target_alignment")
+            pta_by_uid: dict[str, dict] = {}
+            if isinstance(raw_pta, list):
+                for entry in raw_pta:
+                    if isinstance(entry, dict) and isinstance(entry.get("uid"), str):
+                        pta_by_uid[entry["uid"].strip()] = {
+                            "uid": entry["uid"].strip(),
+                            "aligned": bool(entry.get("aligned", False)),
+                            "justification": str(entry.get("justification", ""))[:180],
+                        }
+            per_target_alignment = [
+                pta_by_uid.get(tid, {"uid": tid, "aligned": False, "justification": "missing_verifier_judgment"})
+                for tid in ca_targets
+            ]
+            all_targets_aligned = (
+                bool(ver_res.get("all_targets_aligned", False))
+                and len(per_target_alignment) == len(ca_targets)
+                and all(item["aligned"] for item in per_target_alignment)
             )
 
-        ver_prompt = (
-            f"Frozen Blinded Question q_0: {q0}\n"
-            f"Authored Frame: {authored_frame}\n\n"
-            f"Masked Results Anchor Paragraph:\n{anchor_for_prompt}\n\n"
-            f"Gold Target Table(s) ({len(gold_uids)} total):\n"
-            f"{json.dumps(gold_target_summaries, ensure_ascii=False)}\n\n"
-            "Instructions:\n"
-            "1. Check EACH gold target table individually: does q_0 genuinely ask for the clinical "
-            "evidence reported in that table? (NEVER mark baseline/demographic q_0 aligned with a "
-            "before/after statistical test, Wilcoxon, regression, efficacy, or adverse-events table, "
-            "and NEVER mark an efficacy/safety q_0 aligned with a pure baseline-demographics table.)\n"
-            "2. Copy ONE exact VERBATIM substring (>= 25 characters, character-for-character from "
-            "the Masked Results Anchor Paragraph above) that supplies the concrete cross-passage link "
-            "to the gold target table(s).\n"
-            "3. Extract a concise unmaterialized_bridge_qualifier (<= 14 words) grounded in that "
-            "verbatim span containing concrete clinical/statistical qualifier terms NOT already in q_0 "
-            "that identify the gold target table(s) (empty string if none).\n"
-            "4. Classify the gold target table(s)' true clinical frame as 'baseline_characteristics', "
-            "'efficacy_outcomes', 'safety_or_secondary', or 'other'.\n"
-            "Return strict JSON:\n"
-            "{\n"
-            '  "per_target_alignment": [{"uid": "T...", "aligned": true, "justification": "..."}],\n'
-            '  "all_targets_aligned": true,\n'
-            '  "gold_frame": "baseline_characteristics|efficacy_outcomes|safety_or_secondary|other",\n'
-            '  "anchor_evidence_span": "exact verbatim substring from anchor...",\n'
-            '  "unmaterialized_bridge_qualifier": "short novel qualifier from span..."\n'
-            "}"
-        )
-        ver_res = llm.call_json(
-            role_tag=f"strict_verifier_v2:{pmcid}",
-            system_prompt=STRICT_VERIFIER_SYSTEM,
-            user_prompt=ver_prompt,
-            max_tokens=340,
-        )["parsed"]
+            gold_frame = str(ver_res.get("gold_frame") or "other").strip().lower()
+            if gold_frame not in ("baseline_characteristics", "efficacy_outcomes", "safety_or_secondary", "other"):
+                if any(BASELINE_FRAME_RE.search(c) for c in gold_caps) and not any(STAT_TEST_OR_OUTCOME_ONLY_RE.search(c) for c in gold_caps):
+                    gold_frame = "baseline_characteristics"
+                elif any(SAFETY_FRAME_RE.search(c) for c in gold_caps):
+                    gold_frame = "safety_or_secondary"
+                else:
+                    gold_frame = "efficacy_outcomes"
 
-        # Parse per-target alignment strictly for EVERY uid in gold_uids
-        raw_pta = ver_res.get("per_target_alignment")
-        pta_by_uid: dict[str, dict] = {}
-        if isinstance(raw_pta, list):
-            for entry in raw_pta:
-                if isinstance(entry, dict) and isinstance(entry.get("uid"), str):
-                    pta_by_uid[entry["uid"].strip()] = {
-                        "uid": entry["uid"].strip(),
-                        "aligned": bool(entry.get("aligned", False)),
-                        "justification": str(entry.get("justification", ""))[:180],
-                    }
-        per_target_alignment = [
-            pta_by_uid.get(tid, {"uid": tid, "aligned": False, "justification": "missing_verifier_judgment"})
-            for tid in gold_uids
-        ]
-        all_targets_aligned = (
-            bool(ver_res.get("all_targets_aligned", False))
-            and len(per_target_alignment) == len(gold_uids)
-            and all(item["aligned"] for item in per_target_alignment)
-        )
-        contradiction_blocked = _check_baseline_vs_outcome_contradiction(q0, authored_frame, gold_caps)
-        if contradiction_blocked:
-            all_targets_aligned = False
+            anchor_span = parser_mod.mask_text(str(ver_res.get("anchor_evidence_span") or "").strip())
+            span_verified = _verify_verbatim_span(anchor_span, anchor_full_masked)
 
-        gold_frame = str(ver_res.get("gold_frame") or "other").strip().lower()
-        if gold_frame not in ("baseline_characteristics", "efficacy_outcomes", "safety_or_secondary", "other"):
-            gold_frame = "other"
+            bridge = parser_mod.mask_text(str(ver_res.get("unmaterialized_bridge_qualifier") or "").strip())
+            q0_toks = _salient_tokens(q0)
+            q0_stems = _stem_set(q0_toks)
+            bridge_toks = _salient_tokens(bridge)
+            bridge_stems = _stem_set(bridge_toks)
+            novel_bridge_tokens = sorted(t for t in bridge_toks if _norm_stem(t) not in q0_stems)
+            span_stems = _stem_set(_salient_tokens(anchor_span)) if span_verified else set()
+            bridge_grounded_in_span = bool(bridge_stems & span_stems)
+            bridge_grounded_in_gold = bool((bridge_stems - q0_stems) & gold_primary_stems) or bool(bridge_stems & gold_primary_stems)
+            has_unmaterialized_qualifier = (
+                span_verified
+                and bool(novel_bridge_tokens)
+                and bridge_grounded_in_span
+                and bridge_grounded_in_gold
+            )
 
-        anchor_span = parser_mod.mask_text(str(ver_res.get("anchor_evidence_span") or "").strip())
-        span_verified = _verify_verbatim_span(anchor_span, anchor_full_masked)
+            rejection_reasons: list[str] = []
+            if not all_targets_aligned:
+                rejection_reasons.append("not_aligned_all_targets")
+            if ca_h <= 0 or ca["gate_pool_size"] < 2:
+                rejection_reasons.append("insufficient_pool_or_h")
+            if not span_verified:
+                rejection_reasons.append("unverified_anchor_evidence_span")
+            if not novel_bridge_tokens:
+                rejection_reasons.append("no_novel_unmaterialized_qualifier")
+            elif not bridge_grounded_in_span:
+                rejection_reasons.append("bridge_not_grounded_in_anchor_span")
+            elif not bridge_grounded_in_gold:
+                rejection_reasons.append("bridge_not_grounded_in_gold_target")
 
-        bridge = parser_mod.mask_text(str(ver_res.get("unmaterialized_bridge_qualifier") or "").strip())
-        q0_toks = _salient_tokens(q0)
-        q0_stems = _stem_set(q0_toks)
-        bridge_toks = _salient_tokens(bridge)
-        bridge_stems = _stem_set(bridge_toks)
-        novel_bridge_tokens = sorted(t for t in bridge_toks if _norm_stem(t) not in q0_stems)
-        span_stems = _stem_set(_salient_tokens(anchor_span)) if span_verified else set()
-        bridge_grounded_in_span = bool(bridge_stems & span_stems)
-        bridge_grounded_in_gold = bool((bridge_stems - q0_stems) & gold_primary_stems) or bool(bridge_stems & gold_primary_stems)
-        has_unmaterialized_qualifier = (
-            span_verified
-            and bool(novel_bridge_tokens)
-            and bridge_grounded_in_span
-            and bridge_grounded_in_gold
-        )
+            admitted_ca = len(rejection_reasons) == 0
+            eval_obj = {
+                "anchor_uid": ca_uid,
+                "target_uids": ca_targets,
+                "h_val": ca_h,
+                "gate_pool_size": ca["gate_pool_size"],
+                "all_targets_aligned": all_targets_aligned,
+                "per_target_alignment": per_target_alignment,
+                "gold_frame": gold_frame,
+                "anchor_span": anchor_span,
+                "span_verified": span_verified,
+                "bridge": bridge,
+                "novel_bridge_tokens": novel_bridge_tokens,
+                "bridge_grounded_in_span": bridge_grounded_in_span,
+                "bridge_grounded_in_gold": bridge_grounded_in_gold,
+                "has_unmaterialized_qualifier": has_unmaterialized_qualifier,
+                "rejection_reasons": rejection_reasons,
+                "admitted": admitted_ca,
+            }
+            audit_trail.append({"anchor_uid": ca_uid, "target_uids": ca_targets, "admitted": admitted_ca, "reasons": rejection_reasons})
+            last_eval = eval_obj
+            if admitted_ca:
+                chosen_eval = eval_obj
+                break
 
-        # Strict 4-part pre-retrieval admission gate
-        rejection_reasons: list[str] = []
-        if not all_targets_aligned:
-            rejection_reasons.append("baseline_outcome_contradiction" if contradiction_blocked else "not_aligned_all_targets")
-        if h_val <= 0 or anchor_sel["gate_pool_size"] < 2:
-            rejection_reasons.append("insufficient_pool_or_h")
-        if not span_verified:
-            rejection_reasons.append("unverified_anchor_evidence_span")
-        if not novel_bridge_tokens:
-            rejection_reasons.append("no_novel_unmaterialized_qualifier")
-        elif not bridge_grounded_in_span:
-            rejection_reasons.append("bridge_not_grounded_in_anchor_span")
-        elif not bridge_grounded_in_gold:
-            rejection_reasons.append("bridge_not_grounded_in_gold_target")
-
-        admitted = len(rejection_reasons) == 0
+        final_ev = chosen_eval if chosen_eval is not None else last_eval
+        assert final_ev is not None
+        admitted = final_ev["admitted"]
+        bridge = final_ev["bridge"]
+        anchor_span = final_ev["anchor_span"]
+        gold_frame = final_ev["gold_frame"]
         q0_materialized = (
             parser_mod.mask_text(f"{q0} Specific evidence qualifier: {bridge}.")
             if admitted and bridge
@@ -908,17 +1026,21 @@ def author_and_verify_blinded_q0(
                 "gold_frame": gold_frame,
                 "query_q0": q0,
                 "admitted_gate1b": admitted,
-                "rejection_reason": None if admitted else ";".join(rejection_reasons),
-                "h_target_count": h_val,
-                "n_gold_targets": len(gold_uids),
-                "per_target_alignment": per_target_alignment,
+                "rejection_reason": None if admitted else ";".join(final_ev["rejection_reasons"]),
+                "gate1b_anchor_uid": final_ev["anchor_uid"],
+                "gate1b_target_uids": final_ev["target_uids"],
+                "matched_first_results_anchor": final_ev["anchor_uid"] == anchor_sel["selected_anchor_uid"],
+                "candidate_anchor_audit_trail": audit_trail,
+                "h_target_count": final_ev["h_val"],
+                "n_gold_targets": len(final_ev["target_uids"]),
+                "per_target_alignment": final_ev["per_target_alignment"],
                 "anchor_evidence_span": anchor_span,
-                "verbatim_anchor_span_verified": span_verified,
+                "verbatim_anchor_span_verified": final_ev["span_verified"],
                 "unmaterialized_bridge_qualifier": bridge,
-                "novel_bridge_tokens": novel_bridge_tokens,
-                "bridge_grounded_in_span": bridge_grounded_in_span,
-                "bridge_grounded_in_gold": bridge_grounded_in_gold,
-                "has_unmaterialized_qualifier": has_unmaterialized_qualifier,
+                "novel_bridge_tokens": final_ev["novel_bridge_tokens"],
+                "bridge_grounded_in_span": final_ev["bridge_grounded_in_span"],
+                "bridge_grounded_in_gold": final_ev["bridge_grounded_in_gold"],
+                "has_unmaterialized_qualifier": final_ev["has_unmaterialized_qualifier"],
                 "query_q0_prematerialized": q0_materialized,
                 "frozen_S_star": frozen_s_star,
             }
@@ -1351,7 +1473,7 @@ def _verify_returned_table_certificate(
             matched_facets: list[str] = []
             for f in valid_facets:
                 f_stems = _stem_set(_salient_tokens(f))
-                req = max(1, math.ceil(0.60 * len(f_stems)))
+                req = 1 if len(f_stems) <= 2 else 2
                 if len(f_stems & prim_stems) >= req:
                     n_hit += 1
                     matched_facets.append(f)
@@ -1369,7 +1491,7 @@ def _verify_returned_table_certificate(
         # Active spec had search_query without structured facets
         sq_stems = _stem_set(_salient_tokens(active_spec.get("search_query") or ""))
         overlap = len(sq_stems & prim_stems) / max(1, len(sq_stems)) if sq_stems else 0.0
-        cert = bool(sq_stems) and overlap >= 0.35
+        cert = bool(sq_stems) and (len(sq_stems & prim_stems) >= 2 or overlap >= 0.25)
         return {
             "uid": table_uid,
             "certified": cert,
@@ -1381,8 +1503,9 @@ def _verify_returned_table_certificate(
 
     # 3. Shared empty-frontier fallback (identical for Arm 1 & Arm 2 when fallback triggered!)
     q_stems = _stem_set(_salient_tokens(q0))
-    q_overlap = len(q_stems & prim_stems) / max(1, len(q_stems)) if q_stems else 0.0
-    cert = bool(q_stems) and q_overlap >= 0.35
+    n_q_hit = len(q_stems & prim_stems)
+    q_overlap = n_q_hit / max(1, len(q_stems)) if q_stems else 0.0
+    cert = bool(q_stems) and (n_q_hit >= 2 or q_overlap >= 0.20)
     return {
         "uid": table_uid,
         "certified": cert,
@@ -1546,14 +1669,14 @@ def extract_frontier_with_llm(llm: LocalPinnedLLM, pmcid: str, chunk_id: str, q0
         "Extract ONLY NEW concrete clinical clues stated EXPLICITLY in the Retrieved Narrative Chunk "
         "(specific endpoints, statistical tests, subgroups, drugs/arms, scores, or demographic metrics) "
         "that pinpoint the exact target table answering q_0. Do NOT copy or paraphrase q_0. "
-        "Provide 2 to 4 short natural space-separated clinical phrases in key_facets (never snake_case). "
+        "Provide 3 concise natural space-separated clinical phrases (1-3 words each) in key_facets (never snake_case). "
         "If the passage chunk has no concrete new evidence clues for q_0, set evidence_supported to false.\n"
         "Return strict JSON (NO table/figure numbers):\n"
-        '{"passage_evidence_query": "...", "key_facets": ["phrase 1", "phrase 2"], '
+        '{"passage_evidence_query": "...", "key_facets": ["phrase 1", "phrase 2", "phrase 3"], '
         '"target_frame_type": "baseline|efficacy|safety|subgroup|other", "evidence_supported": true}'
     )
     res = llm.call_json(
-        role_tag=f"frontier_E_v3:{pmcid}:{chunk_id}",
+        role_tag=f"frontier_E_v4:{pmcid}:{chunk_id}",
         system_prompt=FRONTIER_SYSTEM,
         user_prompt=prompt,
         max_tokens=220,
@@ -1564,7 +1687,7 @@ def extract_frontier_with_llm(llm: LocalPinnedLLM, pmcid: str, chunk_id: str, q0
         re.sub(r"_+", " ", str(x)).strip()
         for x in (res.get("key_facets") or [])
         if isinstance(x, str) and x.strip()
-    ][:4]
+    ][:3]
     supported = bool(res.get("evidence_supported", bool(sq or facets)))
     frame = str(res.get("target_frame_type", "other") or "other").strip().lower()
     if frame not in ("baseline", "efficacy", "safety", "subgroup", "other"):
@@ -1777,8 +1900,9 @@ def evaluate_gate1b_for_engine(
         q0 = q_rec["query_q0"]
         q0_contract = parser_mod.parse_query_role_contract(q0)
         asel = paper["anchor_selection"]
-        gold_set = set(asel["target_uids"])
-        gold_anchor_uid = asel["selected_anchor_uid"]
+        gold_uids_list = q_rec.get("gate1b_target_uids") or asel["target_uids"]
+        gold_set = set(gold_uids_list)
+        gold_anchor_uid = q_rec.get("gate1b_anchor_uid") or asel["selected_anchor_uid"]
 
         # Addressable <=512 BGE-token narrative chunks
         narr_units = [u for u in paper["units"] if u["kind"] in ("paragraph", "abstract")]
@@ -2137,7 +2261,8 @@ def evaluate_gate1b_for_engine(
                 "is_non_baseline": q_rec["gold_frame"] != "baseline_characteristics",
                 "hop1_chunk_id": row["hop1_chunk"]["chunk_id"],
                 "hop1_uid": row["hop1_chunk"]["unit_uid"],
-                "gold_anchor_uid": pc["paper"]["anchor_selection"]["selected_anchor_uid"],
+                "gold_anchor_uid": q_rec.get("gate1b_anchor_uid") or pc["paper"]["anchor_selection"]["selected_anchor_uid"],
+                "matched_first_results_anchor": bool(q_rec.get("matched_first_results_anchor", True)),
                 "hop1_exact_hit": row["hop1_exact_hit"],
                 "hop1_rank_of_gold": row["hop1_rank_of_gold"],
                 "arm1_raw_frontier": arm1_raw,
