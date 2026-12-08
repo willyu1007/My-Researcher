@@ -133,7 +133,7 @@ print(f"[OK] Verified bundle SHA-256: {{actual_sha}}")
 
 # Extract into fast local SSD /content/work
 with tarfile.open(local_bundle, "r:gz") as tf:
-    tf.extractall(BUNDLE_DIR)
+    tf.extractall(BUNDLE_DIR, filter="data")
 print("[OK] Extracted files:", sorted(p.name for p in BUNDLE_DIR.rglob("*") if p.is_file()))
 
 # Materialize exact inlined experiment script (no external sync drift)

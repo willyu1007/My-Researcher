@@ -109,7 +109,8 @@ def rbo_at_k(list_a: list[int], list_b: list[int], p: float = 0.85, k: int = 10)
         if d <= len(list_b):
             sb.add(list_b[d - 1])
         acc += (p ** (d - 1)) * (len(sa & sb) / d)
-    return float((1.0 - p) * acc)
+    norm = (1.0 - p) * sum(p ** (d - 1) for d in range(1, k + 1))
+    return float(((1.0 - p) * acc) / norm) if norm > 0 else 1.0
 
 
 def ndcg_binary(returned: list[int], pos_set: set[int], k: int = 10) -> float:
