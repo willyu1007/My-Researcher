@@ -3,7 +3,7 @@
 Paper 1 Final Sprint (Google Colab GPU): Biomedical Dual-Encoder (MedCPT) & Nonlinear Cross-Encoder (bge-reranker-large)
 on CLEF 2017 TAR v3 (24 audited reviews, N=3,134) + External TREC-COVID (50 topics, 0-2 human qrels).
 
-Protocol-identical to code-v3/run_paper1_v3.py and wing2-phase28b/code/run_trec_covid_28b.py:
+Protocol-identical to run_paper1_v3.py and run_trec_covid_28b.py:
   - Strict 24-fold LOO Platt calibration + TRUE nested 23-fold inner LOO for hard thresholds (C2, C3-Hard).
   - Strict document-disjoint LOO on TREC-COVID Rule A (PubMed metadata) & Rule B (ClinOR 4-concept disjunction).
   - Exact Eq.(1)-(2) realized & robust LOO certificate audits (with true capped radius eta_cap_pre).
@@ -984,6 +984,7 @@ def score_cross_encoder_gpu(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Paper 1 Colab GPU Final Sprint: MedCPT + bge-reranker-large.")
     parser.add_argument("--bundle-dir", required=True, help="Directory with extracted frozen bundle files")
+    parser.add_argument("--bundle-tar", default=None, help="Optional .tar.gz path to verify SHA-256 against --bundle-sha256")
     parser.add_argument("--bundle-sha256", default="local_smoke", help="Expected SHA-256 of input .tar.gz bundle")
     parser.add_argument("--out-dir", required=True, help="Directory for final result JSON")
     parser.add_argument("--checkpoint-dir", required=True, help="Directory for resumable stage .npz checkpoints")
@@ -1002,10 +1003,28 @@ def main() -> None:
     hw = get_hardware_provenance(args.smoke_test)
     print("Hardware provenance:", json.dumps(hw), flush=True)
 
+    # Verify bundle archive SHA-256 when --bundle-tar is provided, and compute per-file SHA-256 hashes
+    if args.bundle_tar is not None:
+        h_tar = hashlib.sha256()
+        with Path(args.bundle_tar).open("rb") as f_tar:
+            for chunk in iter(lambda: f_tar.read(1 << 20), b""):
+                h_tar.update(chunk)
+        actual_tar_sha = h_tar.hexdigest()
+        if args.bundle_sha256 != "local_smoke" and actual_tar_sha != args.bundle_sha256:
+            raise RuntimeError(f"Bundle SHA-256 mismatch: expected {args.bundle_sha256}, got {actual_tar_sha}")
+
     # Load frozen CLEF 2017 TAR v3 + TREC-COVID top-100 pool from bundle
-    clef_corpus = json.loads((bundle_dir / "clef2017_shared_abstracts.json").read_text(encoding="utf-8"))
-    clef_vocab = json.loads((bundle_dir / "clef2017_audited_vocab_v3.json").read_text(encoding="utf-8"))
-    trec_data = json.loads((bundle_dir / "trec_covid_bm25_top100_frozen.json").read_text(encoding="utf-8"))
+    clef_corpus_raw = (bundle_dir / "clef2017_shared_abstracts.json").read_bytes()
+    clef_vocab_raw = (bundle_dir / "clef2017_audited_vocab_v3.json").read_bytes()
+    trec_data_raw = (bundle_dir / "trec_covid_bm25_top100_frozen.json").read_bytes()
+    bundle_file_sha256 = {
+        "clef2017_shared_abstracts.json": hashlib.sha256(clef_corpus_raw).hexdigest(),
+        "clef2017_audited_vocab_v3.json": hashlib.sha256(clef_vocab_raw).hexdigest(),
+        "trec_covid_bm25_top100_frozen.json": hashlib.sha256(trec_data_raw).hexdigest(),
+    }
+    clef_corpus = json.loads(clef_corpus_raw.decode("utf-8"))
+    clef_vocab = json.loads(clef_vocab_raw.decode("utf-8"))
+    trec_data = json.loads(trec_data_raw.decode("utf-8"))
 
     docs = clef_corpus["documents"]
     topics = clef_vocab["topics"]
@@ -1285,6 +1304,7 @@ def main() -> None:
     report = {
         "schema_version": "Paper1ColabSprintEvidence@v1",
         "input_bundle_sha256": args.bundle_sha256,
+        "input_bundle_files_sha256": bundle_file_sha256,
         "seed": SEED,
         "runtime_seconds": round(time.time() - t_start, 2),
         "stage_timings": stage_timings,
