@@ -15,6 +15,8 @@ import argparse
 import hashlib
 import json
 import math
+import os
+import platform
 import re
 import statistics
 import tarfile
@@ -25,6 +27,7 @@ from pathlib import Path
 import faiss
 import numpy as np
 from scipy.stats import spearmanr
+from sklearn.linear_model import LogisticRegression
 
 
 def sha256_file(path: Path) -> str:
@@ -414,25 +417,40 @@ def evaluate_discrete_extractors_and_coverage_strata(
     }
 
 
+def l3_micro_inversions(top_ids: list[int], base_scores: np.ndarray, legal_mask: np.ndarray) -> tuple[int, int]:
+    """Count legal-side pairwise order inversions in top_ids under (-base_scores[i], i)."""
+    leg_in_top = [i for i in top_ids if legal_mask[i]]
+    inv, tot = 0, 0
+    for a_idx in range(len(leg_in_top)):
+        ia = leg_in_top[a_idx]
+        for b_idx in range(a_idx + 1, len(leg_in_top)):
+            ib = leg_in_top[b_idx]
+            tot += 1
+            if (float(base_scores[ib]) > float(base_scores[ia])) or (
+                float(base_scores[ib]) == float(base_scores[ia]) and ib < ia
+            ):
+                inv += 1
+    return inv, tot
+
+
 def run_faiss_filtered_ann_benchmark(
     real_doc_emb: np.ndarray,
-    real_q_emb: np.ndarray,
+    bge_q_map: dict[str, np.ndarray],
+    docs: list[dict],
+    voc: dict,
     n_docs: int = 100_000,
     n_queries: int = 100,
     top_k: int = 10,
     seed: int = 20261209,
 ) -> dict:
-    """N=100,000 (1024d) selectivity & fan-out benchmark on realistic BGE-large manifold comparing:
-       - Full-Pool Continuous Additive Scan
-       - Post-Filtered HNSW (M=32, efSearch=128, 10x oversample k=100)
-       - Pre-Filtered HNSW (FAISS SearchParametersHNSW + IDSelectorBitmap, efSearch=128)
-       - Exact Postings Pushdown (postings union + exact slice inner product)
+    """N=100,000 (1024d) selectivity, efSearch, hybrid-selector, and real-CLEF correlated benchmark
+    on expanded BGE-large-en-v1.5 PubMed manifold (binary MiB units, exact serialized index memory).
     """
     rng = np.random.default_rng(seed)
     dim = int(real_doc_emb.shape[1])
+    real_title_q = np.stack([v for k, v in bge_q_map.items() if "title" in k], axis=0).astype(np.float32)
 
-    # Expand real BGE-large PubMed abstract embeddings to N=100,000 while preserving intrinsic
-    # semantic manifold geometry (unit-normalized convex blend with small Gaussian jitter).
+    # Expand real BGE-large PubMed abstract embeddings to N=100,000 while preserving intrinsic geometry.
     base_idx = rng.integers(0, real_doc_emb.shape[0], size=n_docs)
     noise = rng.standard_normal((n_docs, dim), dtype=np.float32)
     noise /= np.linalg.norm(noise, axis=1, keepdims=True)
@@ -440,15 +458,14 @@ def run_faiss_filtered_ann_benchmark(
     X /= np.linalg.norm(X, axis=1, keepdims=True)
     X = np.ascontiguousarray(X, dtype=np.float32)
 
-    q_idx = rng.integers(0, real_q_emb.shape[0], size=n_queries)
+    q_idx = rng.integers(0, real_title_q.shape[0], size=n_queries)
     q_noise = rng.standard_normal((n_queries, dim), dtype=np.float32)
     q_noise /= np.linalg.norm(q_noise, axis=1, keepdims=True)
-    Q = real_q_emb[q_idx] + 0.08 * q_noise
+    Q = real_title_q[q_idx] + 0.08 * q_noise
     Q /= np.linalg.norm(Q, axis=1, keepdims=True)
     Q = np.ascontiguousarray(Q, dtype=np.float32)
 
-    # Auxiliary qualification vectors for continuous additive fusion baseline
-    Q_qual = real_q_emb[rng.integers(0, real_q_emb.shape[0], size=n_queries)].copy()
+    Q_qual = real_title_q[rng.integers(0, real_title_q.shape[0], size=n_queries)].copy()
     Q_qual = np.ascontiguousarray(Q_qual, dtype=np.float32)
 
     # Build HNSW index (multi-threaded offline build, single-threaded query timing)
@@ -460,23 +477,22 @@ def run_faiss_filtered_ann_benchmark(
     hnsw.add(X)
     hnsw_build_s = time.perf_counter() - t0
 
-    raw_vec_mb = (X.nbytes) / (1024.0 * 1024.0)
-    hnsw_graph_overhead_mb = (n_docs * 64 * 4 * 1.06) / (1024.0 * 1024.0)
-    hnsw_total_mb = raw_vec_mb + hnsw_graph_overhead_mb
+    # Exact binary MiB memory measurements (using faiss.serialize_index for exact HNSW size)
+    raw_vec_mib = X.nbytes / (1024.0 * 1024.0)
+    hnsw_total_mib = faiss.serialize_index(hnsw).nbytes / (1024.0 * 1024.0)
+    hnsw_graph_overhead_mib = hnsw_total_mib - raw_vec_mib
 
-    # Pre-index concept postings (150 concepts across realistic selectivities)
+    # Pre-index concept postings (150 concepts at representative clinical density)
     t0 = time.perf_counter()
     postings_150 = [
         np.sort(rng.choice(n_docs, size=max(1, int(n_docs * 0.006)), replace=False)).astype(np.int32)
         for _ in range(150)
     ]
     postings_build_ms = (time.perf_counter() - t0) * 1000.0
-    postings_mem_mb = sum(arr.nbytes for arr in postings_150) / (1024.0 * 1024.0)
+    postings_mem_mib = sum(arr.nbytes for arr in postings_150) / (1024.0 * 1024.0)
 
-    # Switch to 1 thread for deterministic apples-to-apples per-query latency measurement
+    # Single-threaded per-query latency measurement for clean apples-to-apples comparison
     faiss.omp_set_num_threads(1)
-    ef_search = 128
-    hnsw.hnsw.efSearch = ef_search
 
     def union_postings(lists: list[np.ndarray]) -> np.ndarray:
         if len(lists) == 1:
@@ -488,7 +504,15 @@ def run_faiss_filtered_ann_benchmark(
         mask[legal_ids] = 1
         return np.packbits(mask, bitorder="little")
 
+    def pcts(arr: list[float]) -> dict:
+        return {
+            "p50_ms": round(float(np.percentile(arr, 50)), 3),
+            "p95_ms": round(float(np.percentile(arr, 95)), 3),
+        }
+
+    # --- PART A: Controlled Uniform-Selectivity Sweep + efSearch Curve + Executed Hybrid Selectors ---
     selectivities = [0.01, 0.0355, 0.10, 0.25, 0.50]
+    ef_grid = [64, 128, 256, 512]
     sel_results = []
 
     for sel in selectivities:
@@ -502,15 +526,20 @@ def run_faiss_filtered_ann_benchmark(
 
         gt_top10 = []
         actual_sels = []
-        t_push, t_fhnsw, t_post, t_full = [], [], [], []
-        rec_fhnsw, ex_fhnsw = [], []
+        t_push, t_post, t_full = [], [], []
+        t_hyb_rec, rec_hyb_rec, ex_hyb_rec = [], [], []
+        t_hyb_ex, rec_hyb_ex, ex_hyb_ex = [], [], []
         rec_post, ex_post, emp_post = [], [], []
+        ef_timings = {ef: [] for ef in ef_grid}
+        ef_recalls = {ef: [] for ef in ef_grid}
+        ef_exacts = {ef: [] for ef in ef_grid}
 
+        # Warmup 3 queries
         for qi in range(3):
             leg = union_postings(clause_lists_per_q[qi])
             _ = X[leg] @ Q[qi]
             bm = pack_bitmap(leg, n_docs)
-            sp = faiss.SearchParametersHNSW(efSearch=ef_search, sel=faiss.IDSelectorBitmap(bm))
+            sp = faiss.SearchParametersHNSW(efSearch=128, sel=faiss.IDSelectorBitmap(bm))
             _ = hnsw.search(Q[qi : qi + 1], top_k, params=sp)
 
         for qi in range(n_queries):
@@ -519,7 +548,7 @@ def run_faiss_filtered_ann_benchmark(
             q_qual = Q_qual[qi]
             clauses = clause_lists_per_q[qi]
 
-            # 1) Exact Postings Pushdown (end-to-end: postings union + exact slice inner product + top-10)
+            # 1) Exact Postings Pushdown (postings union + exact slice inner product + top-10)
             t0 = time.perf_counter()
             leg = union_postings(clauses)
             scores_leg = X[leg] @ q_vec
@@ -531,22 +560,24 @@ def run_faiss_filtered_ann_benchmark(
                 order = np.argsort(-scores_leg, kind="mergesort")
                 exact_ids = leg[order]
             t_push.append((time.perf_counter() - t0) * 1000.0)
-            gt_top10.append(exact_ids.tolist())
+            gt = exact_ids.tolist()
+            gt_top10.append(gt)
             actual_sels.append(len(leg) / n_docs)
 
-            # 2) Pre-Filtered HNSW (end-to-end: postings union + bitmap + SearchParametersHNSW)
-            t0 = time.perf_counter()
-            leg2 = union_postings(clauses)
-            bm = pack_bitmap(leg2, n_docs)
-            sp = faiss.SearchParametersHNSW(efSearch=ef_search, sel=faiss.IDSelectorBitmap(bm))
-            _, idx_f = hnsw.search(q_row, top_k, params=sp)
-            t_fhnsw.append((time.perf_counter() - t0) * 1000.0)
-            got_f = [int(x) for x in idx_f[0] if x >= 0]
-            gt = gt_top10[-1]
-            rec_fhnsw.append(len(set(got_f) & set(gt)) / top_k)
-            ex_fhnsw.append(1.0 if got_f == gt else 0.0)
+            # 2) Pre-Filtered HNSW across efSearch in {64, 128, 256, 512}
+            for ef in ef_grid:
+                t0 = time.perf_counter()
+                leg_ef = union_postings(clauses)
+                bm = pack_bitmap(leg_ef, n_docs)
+                sp = faiss.SearchParametersHNSW(efSearch=ef, sel=faiss.IDSelectorBitmap(bm))
+                _, idx_f = hnsw.search(q_row, top_k, params=sp)
+                ef_timings[ef].append((time.perf_counter() - t0) * 1000.0)
+                got_f = [int(x) for x in idx_f[0] if x >= 0]
+                ef_recalls[ef].append(len(set(got_f) & set(gt)) / top_k)
+                ef_exacts[ef].append(1.0 if got_f == gt else 0.0)
 
-            # 3) Post-Filtered HNSW (end-to-end: postings union + mask + HNSW k=100 + filter)
+            # 3) Post-Filtered HNSW (10x oversampling k=100, efSearch=128)
+            hnsw.hnsw.efSearch = 128
             t0 = time.perf_counter()
             leg3 = union_postings(clauses)
             mask3 = np.zeros(n_docs, dtype=bool)
@@ -558,7 +589,41 @@ def run_faiss_filtered_ann_benchmark(
             ex_post.append(1.0 if got_p == gt else 0.0)
             emp_post.append((top_k - len(got_p)) / top_k)
 
-            # 4) Full-Pool Continuous Additive Fusion (full matvec rel + qual + add + top-10)
+            # 4) Executed Cost-Based Hybrid Selector — Contract A (zero-L2/L3 + >=99% Recall: s_thresh=0.08, ef=128)
+            t0 = time.perf_counter()
+            leg_ha = union_postings(clauses)
+            if len(leg_ha) < int(0.08 * n_docs):
+                sc = X[leg_ha] @ q_vec
+                part = np.argpartition(sc, -top_k)[-top_k:]
+                part = part[np.argsort(-sc[part], kind="mergesort")]
+                got_ha = leg_ha[part].tolist()
+            else:
+                bm = pack_bitmap(leg_ha, n_docs)
+                sp = faiss.SearchParametersHNSW(efSearch=128, sel=faiss.IDSelectorBitmap(bm))
+                _, idx_ha = hnsw.search(q_row, top_k, params=sp)
+                got_ha = [int(x) for x in idx_ha[0] if x >= 0]
+            t_hyb_rec.append((time.perf_counter() - t0) * 1000.0)
+            rec_hyb_rec.append(len(set(got_ha) & set(gt)) / top_k)
+            ex_hyb_rec.append(1.0 if got_ha == gt else 0.0)
+
+            # 5) Executed Cost-Based Hybrid Selector — Contract B (strict 100% Exact: s_thresh=0.20, ef=128)
+            t0 = time.perf_counter()
+            leg_hb = union_postings(clauses)
+            if len(leg_hb) < int(0.20 * n_docs):
+                sc = X[leg_hb] @ q_vec
+                part = np.argpartition(sc, -top_k)[-top_k:]
+                part = part[np.argsort(-sc[part], kind="mergesort")]
+                got_hb = leg_hb[part].tolist()
+            else:
+                bm = pack_bitmap(leg_hb, n_docs)
+                sp = faiss.SearchParametersHNSW(efSearch=128, sel=faiss.IDSelectorBitmap(bm))
+                _, idx_hb = hnsw.search(q_row, top_k, params=sp)
+                got_hb = [int(x) for x in idx_hb[0] if x >= 0]
+            t_hyb_ex.append((time.perf_counter() - t0) * 1000.0)
+            rec_hyb_ex.append(len(set(got_hb) & set(gt)) / top_k)
+            ex_hyb_ex.append(1.0 if got_hb == gt else 0.0)
+
+            # 6) Full-Pool Continuous Additive Fusion (full matvec rel + qual + add + top-10)
             t0 = time.perf_counter()
             s_rel = X @ q_vec
             s_qual = X @ q_qual
@@ -567,29 +632,38 @@ def run_faiss_filtered_ann_benchmark(
             _ = part_f[np.argsort(-fused[part_f], kind="mergesort")]
             t_full.append((time.perf_counter() - t0) * 1000.0)
 
-        def pcts(arr: list[float]) -> dict:
-            return {
-                "p50_ms": round(float(np.percentile(arr, 50)), 3),
-                "p95_ms": round(float(np.percentile(arr, 95)), 3),
+        full_p = pcts(t_full)
+        push_p = pcts(t_push)
+        hyb_a_p = pcts(t_hyb_rec)
+        hyb_b_p = pcts(t_hyb_ex)
+
+        ef_summary = {}
+        for ef in ef_grid:
+            ep = pcts(ef_timings[ef])
+            ef_summary[f"ef{ef}"] = {
+                **ep,
+                "speedup_p50_vs_full": round(full_p["p50_ms"] / ep["p50_ms"], 2),
+                "speedup_p95_vs_full": round(full_p["p95_ms"] / ep["p95_ms"], 2),
+                "recall10": round(float(np.mean(ef_recalls[ef])), 4),
+                "exact_prefix_rate": round(float(np.mean(ef_exacts[ef])), 4),
+                "l2_pct": 0.0,
+                "l3_pct": 0.0,
             }
 
         sel_results.append({
             "target_selectivity": sel,
             "actual_selectivity_mean": round(float(np.mean(actual_sels)), 4),
             "exact_postings_pushdown": {
-                **pcts(t_push),
+                **push_p,
+                "speedup_p50_vs_full": round(full_p["p50_ms"] / push_p["p50_ms"], 2),
+                "speedup_p95_vs_full": round(full_p["p95_ms"] / push_p["p95_ms"], 2),
                 "recall10": 1.0,
                 "exact_prefix_rate": 1.0,
                 "l2_pct": 0.0,
                 "l3_pct": 0.0,
             },
-            "filtered_hnsw_ef128": {
-                **pcts(t_fhnsw),
-                "recall10": round(float(np.mean(rec_fhnsw)), 4),
-                "exact_prefix_rate": round(float(np.mean(ex_fhnsw)), 4),
-                "l2_pct": 0.0,
-                "l3_pct": 0.0,
-            },
+            "filtered_hnsw_ef_sweep": ef_summary,
+            "filtered_hnsw_ef128": ef_summary["ef128"],
             "post_filtered_hnsw_10x": {
                 **pcts(t_post),
                 "recall10": round(float(np.mean(rec_post)), 4),
@@ -598,12 +672,28 @@ def run_faiss_filtered_ann_benchmark(
                 "l2_pct": 0.0,
                 "l3_pct": 0.0,
             },
-            "full_additive_scan": {
-                **pcts(t_full),
+            "executed_hybrid_contract_a_s008_ef128": {
+                **hyb_a_p,
+                "speedup_p50_vs_full": round(full_p["p50_ms"] / hyb_a_p["p50_ms"], 2),
+                "speedup_p95_vs_full": round(full_p["p95_ms"] / hyb_a_p["p95_ms"], 2),
+                "recall10": round(float(np.mean(rec_hyb_rec)), 4),
+                "exact_prefix_rate": round(float(np.mean(ex_hyb_rec)), 4),
+                "l2_pct": 0.0,
+                "l3_pct": 0.0,
             },
+            "executed_hybrid_contract_b_s020_ef128": {
+                **hyb_b_p,
+                "speedup_p50_vs_full": round(full_p["p50_ms"] / hyb_b_p["p50_ms"], 2),
+                "speedup_p95_vs_full": round(full_p["p95_ms"] / hyb_b_p["p95_ms"], 2),
+                "recall10": round(float(np.mean(rec_hyb_ex)), 4),
+                "exact_prefix_rate": round(float(np.mean(ex_hyb_ex)), 4),
+                "l2_pct": 0.0,
+                "l3_pct": 0.0,
+            },
+            "full_additive_scan": full_p,
         })
 
-    # OR-clause fan-out sensitivity at fixed clinical selectivity s=3.55% (k=3, 6, 12)
+    # --- PART B: OR-clause fan-out sensitivity at fixed clinical selectivity s=3.55% (k=3, 6, 12) ---
     fanout_latency = []
     for k_or in (3, 6, 12):
         p_single = 1.0 - (1.0 - 0.0355) ** (1.0 / k_or)
@@ -631,9 +721,161 @@ def run_faiss_filtered_ann_benchmark(
             "e2e_pushdown_p95_ms": round(float(np.percentile(t_e2e, 95)), 3),
         })
 
+    # --- PART C: Real-Predicate Correlated N=100,000 Benchmark (24 CLEF Reviews, real BGE-L + LOO Platt) ---
+    texts = [f"{d['title']}\n{d['abstract']}" for d in docs]
+    n_base = len(docs)
+    base_masks = []
+    base_sv_z = []
+    title_vecs = []
+    sv_vecs = []
+
+    def lookup_q(tid: str, kind: str) -> np.ndarray:
+        for cand in (f"{kind}:{tid}", f"{tid}::{kind}", f"{kind}::{tid}"):
+            if cand in bge_q_map:
+                return bge_q_map[cand].astype(np.float32)
+        for k in bge_q_map:
+            if tid in k and kind in k:
+                return bge_q_map[k].astype(np.float32)
+        raise KeyError(f"Missing {kind} vector for {tid}; keys sample: {list(bge_q_map.keys())[:6]}")
+
+    for t in voc["topics"]:
+        tid = t["topic_id"]
+        pats = [re.compile(c["regex"], re.IGNORECASE) for c in t["concepts"]]
+        m_base = np.array([any(p.search(txt) for p in pats) for txt in texts], dtype=bool)
+        q_t = lookup_q(tid, "title")
+        q_sv = lookup_q(tid, "single")
+        z_raw = real_doc_emb @ q_sv
+        base_masks.append(m_base)
+        base_sv_z.append(z_raw)
+        title_vecs.append(q_t)
+        sv_vecs.append(q_sv)
+
+    # Fit strict 24-fold LOO Platt parameters on the 3,134 base abstracts (zero leakage!)
+    platt_params = []
+    for r in range(len(voc["topics"])):
+        tr_z = np.concatenate([base_sv_z[j] for j in range(len(voc["topics"])) if j != r])
+        tr_y = np.concatenate([base_masks[j].astype(np.int32) for j in range(len(voc["topics"])) if j != r])
+        mu = float(np.mean(tr_z))
+        sd = float(np.std(tr_z)) + 1e-12
+        clf = LogisticRegression(C=1.0, max_iter=500)
+        clf.fit(((tr_z - mu) / sd).reshape(-1, 1), tr_y)
+        platt_params.append((mu, sd, float(clf.coef_[0, 0]), float(clf.intercept_[0])))
+
+    corr_sels = []
+    corr_full_t, corr_full_l2, corr_full_rec, corr_full_ex = [], [], [], []
+    corr_full_inv_tot, corr_full_pairs_tot = 0, 0
+    corr_push_t, corr_fhnsw_t, corr_fhnsw_rec, corr_fhnsw_ex = [], [], [], []
+    corr_hyb_t, corr_hyb_rec, corr_hyb_ex = [], [], []
+
+    for r in range(len(voc["topics"])):
+        legal_100k = base_masks[r][base_idx]
+        leg_ids = np.flatnonzero(legal_100k).astype(np.int32)
+        corr_sels.append(len(leg_ids) / n_docs)
+        q_t = title_vecs[r]
+        q_row = q_t.reshape(1, -1)
+        q_sv = sv_vecs[r]
+        mu, sd, coef, inter = platt_params[r]
+
+        # Exact legal ground-truth top-10 on 100k
+        t0 = time.perf_counter()
+        sc_leg = X[leg_ids] @ q_t
+        part = np.argpartition(sc_leg, -top_k)[-top_k:]
+        part = part[np.argsort(-sc_leg[part], kind="mergesort")]
+        gt_ids = leg_ids[part].tolist()
+        corr_push_t.append((time.perf_counter() - t0) * 1000.0)
+
+        # Filtered-HNSW (ef=128) on correlated real CLEF mask
+        t0 = time.perf_counter()
+        bm = pack_bitmap(leg_ids, n_docs)
+        sp = faiss.SearchParametersHNSW(efSearch=128, sel=faiss.IDSelectorBitmap(bm))
+        _, idx_f = hnsw.search(q_row, top_k, params=sp)
+        corr_fhnsw_t.append((time.perf_counter() - t0) * 1000.0)
+        got_f = [int(x) for x in idx_f[0] if x >= 0]
+        corr_fhnsw_rec.append(len(set(got_f) & set(gt_ids)) / top_k)
+        corr_fhnsw_ex.append(1.0 if got_f == gt_ids else 0.0)
+
+        # Executed Cost-Based Hybrid Selector (Contract A: s_thresh=0.08, ef=128)
+        t0 = time.perf_counter()
+        if len(leg_ids) < int(0.08 * n_docs):
+            sc_h = X[leg_ids] @ q_t
+            p_h = np.argpartition(sc_h, -top_k)[-top_k:]
+            p_h = p_h[np.argsort(-sc_h[p_h], kind="mergesort")]
+            got_h = leg_ids[p_h].tolist()
+        else:
+            bm_h = pack_bitmap(leg_ids, n_docs)
+            sp_h = faiss.SearchParametersHNSW(efSearch=128, sel=faiss.IDSelectorBitmap(bm_h))
+            _, idx_h = hnsw.search(q_row, top_k, params=sp_h)
+            got_h = [int(x) for x in idx_h[0] if x >= 0]
+        corr_hyb_t.append((time.perf_counter() - t0) * 1000.0)
+        corr_hyb_rec.append(len(set(got_h) & set(gt_ids)) / top_k)
+        corr_hyb_ex.append(1.0 if got_h == gt_ids else 0.0)
+
+        # Full-Pool Calibrated Continuous Additive Scan (real BGE-large c + 0.20 * Platt(z_sv))
+        t0 = time.perf_counter()
+        c_all = X @ q_t
+        z_all = X @ q_sv
+        logits = coef * ((z_all - mu) / sd) + inter
+        p_hat = 1.0 / (1.0 + np.exp(-np.clip(logits, -30.0, 30.0)))
+        fused = c_all + 0.20 * p_hat
+        pf = np.argpartition(fused, -top_k)[-top_k:]
+        pf = pf[np.argsort(-fused[pf], kind="mergesort")]
+        got_add = pf.tolist()
+        corr_full_t.append((time.perf_counter() - t0) * 1000.0)
+
+        corr_full_l2.append(sum(1 for i in got_add if not legal_100k[i]) / top_k)
+        corr_full_rec.append(len(set(got_add) & set(gt_ids)) / top_k)
+        corr_full_ex.append(1.0 if got_add == gt_ids else 0.0)
+        inv, tot = l3_micro_inversions(got_add, c_all, legal_100k)
+        corr_full_inv_tot += inv
+        corr_full_pairs_tot += tot
+
+    corr_full_p = pcts(corr_full_t)
+    corr_hyb_p = pcts(corr_hyb_t)
+    corr_summary = {
+        "n_reviews": len(voc["topics"]),
+        "selectivity_min_med_max": [
+            round(float(min(corr_sels)), 4),
+            round(float(np.median(corr_sels)), 4),
+            round(float(max(corr_sels)), 4),
+        ],
+        "full_additive_calibrated_c1": {
+            **corr_full_p,
+            "l2_illegal_pct": round(100.0 * float(np.mean(corr_full_l2)), 2),
+            "l3_micro_inv_pct": round(100.0 * corr_full_inv_tot / max(1, corr_full_pairs_tot), 2),
+            "inv_pairs_total": corr_full_inv_tot,
+            "legal_pairs_total": corr_full_pairs_tot,
+            "recall10": round(float(np.mean(corr_full_rec)), 4),
+            "exact_prefix_rate": round(float(np.mean(corr_full_ex)), 4),
+        },
+        "exact_postings_pushdown": {
+            **pcts(corr_push_t),
+            "recall10": 1.0,
+            "exact_prefix_rate": 1.0,
+            "l2_pct": 0.0,
+            "l3_pct": 0.0,
+        },
+        "filtered_hnsw_ef128": {
+            **pcts(corr_fhnsw_t),
+            "recall10": round(float(np.mean(corr_fhnsw_rec)), 4),
+            "exact_prefix_rate": round(float(np.mean(corr_fhnsw_ex)), 4),
+            "l2_pct": 0.0,
+            "l3_pct": 0.0,
+        },
+        "executed_hybrid_s008_ef128": {
+            **corr_hyb_p,
+            "speedup_p50_vs_full": round(corr_full_p["p50_ms"] / corr_hyb_p["p50_ms"], 2),
+            "speedup_p95_vs_full": round(corr_full_p["p95_ms"] / corr_hyb_p["p95_ms"], 2),
+            "recall10": round(float(np.mean(corr_hyb_rec)), 4),
+            "exact_prefix_rate": round(float(np.mean(corr_hyb_ex)), 4),
+            "l2_pct": 0.0,
+            "l3_pct": 0.0,
+        },
+    }
+
     return {
         "config": {
             "manifold_source": "real BGE-large-en-v1.5 PubMed abstract embeddings expanded to N=100,000 (+0.18 unit-norm jitter)",
+            "uniform_sweep_note": "Part A predicates are sampled uniformly independent of embedding geometry; Part C inherits correlated real CLEF masks.",
             "n_docs": n_docs,
             "dim": dim,
             "n_queries": n_queries,
@@ -641,21 +883,27 @@ def run_faiss_filtered_ann_benchmark(
             "seed": seed,
             "hnsw_M": 32,
             "hnsw_efConstruction": 100,
-            "hnsw_efSearch": ef_search,
+            "ef_search_grid": ef_grid,
+            "warmup_queries": 3,
             "query_threads": 1,
             "build_threads": n_threads_build,
+            "cpu_count": os.cpu_count(),
+            "platform": platform.platform(),
+            "python_version": platform.python_version(),
+            "numpy_version": np.__version__,
             "faiss_version": faiss.__version__,
         },
-        "index_overhead": {
-            "raw_vectors_mb": round(raw_vec_mb, 2),
-            "hnsw_graph_overhead_est_mb": round(hnsw_graph_overhead_mb, 2),
-            "hnsw_total_est_mb": round(hnsw_total_mb, 2),
+        "index_overhead_mib": {
+            "raw_vectors_mib": round(raw_vec_mib, 2),
+            "hnsw_graph_overhead_mib": round(hnsw_graph_overhead_mib, 2),
+            "hnsw_total_serialized_mib": round(hnsw_total_mib, 2),
             "hnsw_build_s": round(hnsw_build_s, 2),
-            "postings_150_concepts_mb": round(postings_mem_mb, 3),
+            "postings_150_concepts_mib": round(postings_mem_mib, 3),
             "postings_150_build_ms": round(postings_build_ms, 2),
         },
         "selectivity_sweep": sel_results,
         "or_fanout_at_3p55pct": fanout_latency,
+        "correlated_clef_24reviews_100k": corr_summary,
     }
 
 
@@ -676,14 +924,13 @@ def main() -> None:
     print("[2/3] Evaluating zero-audit Auto-Unguarded & Auto-RawLabel discrete extractors + coverage strata...")
     auto_ext = evaluate_discrete_extractors_and_coverage_strata(docs, voc, v3_json)
 
-    print("[3/3] Running N=100,000 (1024d) FAISS Filtered-HNSW vs Post-Filtered HNSW vs Pushdown vs Full Additive on BGE-large manifold...")
+    print("[3/3] Running N=100,000 (1024d) FAISS efSearch sweep, executed Hybrid Selectors, and correlated 24-review CLEF check...")
     emb_cache = load_cached_v3_embeddings(docs)
     bge_doc_emb, bge_q_map = emb_cache["primary_bge_large"]
-    bge_title_q = np.stack([v for k, v in bge_q_map.items() if "title" in k], axis=0).astype(np.float32)
-    faiss_bench = run_faiss_filtered_ann_benchmark(bge_doc_emb, bge_title_q)
+    faiss_bench = run_faiss_filtered_ann_benchmark(bge_doc_emb, bge_q_map, docs, voc)
 
     out = {
-        "schema_version": "Paper1V4SupplementEvidence@v1",
+        "schema_version": "Paper1V4SupplementEvidence@v2",
         "bundle_sha256": sha256_file(args.bundle),
         "runtime_seconds": round(time.perf_counter() - t_start, 2),
         "uncovered_qrel_audit": uncovered,

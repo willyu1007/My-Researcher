@@ -89,8 +89,8 @@ def make_fig0_theory_geometry(out_dir: Path) -> None:
     # Spread arrow inside top of legal box (no collision!)
     ax.annotate("", xy=(0.92, 0.42), xytext=(0.52, 0.42),
                 arrowprops=dict(arrowstyle="<->", color="#8c5e00", lw=1.0))
-    ax.text(0.72, 0.57, "Legal band $\\Omega_+(M)$ ($W \\leq \\rho G$)\ndrives L3 if $\\lambda W > \\delta_{\\min}$",
-            ha="center", va="bottom", fontsize=7.0, color="#116a5c", fontweight="bold")
+    ax.text(0.72, 0.57, "Legal band $\\Omega_+(M)$ ($W \\leq \\rho G$)\nrisks L3 if $\\lambda W > \\delta_{\\min}$ (opposing $m, c$)",
+            ha="center", va="bottom", fontsize=6.8, color="#116a5c", fontweight="bold")
 
     # Margin G double arrow
     ax.annotate("", xy=(0.50, 0.32), xytext=(0.29, 0.32),
