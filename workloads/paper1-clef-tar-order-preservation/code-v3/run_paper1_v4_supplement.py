@@ -217,31 +217,50 @@ def analyze_uncovered_qrels(docs: list[dict], voc: dict) -> dict:
     }
 
 
+def normalize_sha256_hex(digest: str) -> str:
+    """Normalize 'sha256:<hex>' or bare '<hex>' into lowercase 64-char hex."""
+    h = digest.strip().lower()
+    if h.startswith("sha256:"):
+        h = h[len("sha256:") :]
+    if len(h) < 16 or any(c not in "0123456789abcdef" for c in h):
+        raise ValueError(f"Invalid SHA-256 digest: {digest!r}")
+    return h
+
+
 def load_cached_v3_embeddings(
     docs: list[dict],
     cache_dir: Path | None = None,
     expected_corpus_sha256: str | None = None,
+    expected_q_keys: set[str] | None = None,
 ) -> dict[str, tuple[np.ndarray, dict[str, np.ndarray]]]:
     cache_root = cache_dir if cache_dir is not None else (Path(tempfile.gettempdir()) / "my_researcher_paper1_emb_cache")
     result = {}
     mapping = {
-        "primary_bge_large": "BAAI__bge-large-en-v1.5",
-        "control_bge_base": "BAAI__bge-base-en-v1.5",
-        "control_gte_base": "thenlper__gte-base",
+        "primary_bge_large": ("BAAI__bge-large-en-v1.5", "BAAI/bge-large-en-v1.5"),
+        "control_bge_base": ("BAAI__bge-base-en-v1.5", "BAAI/bge-base-en-v1.5"),
+        "control_gte_base": ("thenlper__gte-base", "thenlper/gte-base"),
     }
-    sha_prefix = expected_corpus_sha256[:12] if expected_corpus_sha256 else None
-    for enc_key, prefix in mapping.items():
-        matches = sorted(cache_root.glob(f"{prefix}_*.npz"))
-        if not matches:
-            continue
-        if sha_prefix:
-            sha_matches = [m for m in matches if sha_prefix in m.name]
-            if sha_matches:
-                matches = sha_matches
-            elif len(matches) > 1:
-                raise RuntimeError(
-                    f"Ambiguous cache files for {enc_key} in {cache_root} without matching corpus hash {sha_prefix}: {matches}"
-                )
+    corpus_hex = normalize_sha256_hex(expected_corpus_sha256) if expected_corpus_sha256 else None
+    sha_prefix16 = corpus_hex[:16] if corpus_hex else None
+    doc_pmids = [str(d["pmid"]) for d in docs]
+
+    for enc_key, (prefix, model_name) in mapping.items():
+        if sha_prefix16:
+            matches = sorted(cache_root.glob(f"{prefix}_{sha_prefix16}_*.npz"))
+            if not matches:
+                any_existing = sorted(cache_root.glob(f"{prefix}_*.npz"))
+                if any_existing:
+                    raise RuntimeError(
+                        f"Stale/mismatched cache for {enc_key} in {cache_root}: expected corpus hash "
+                        f"prefix '{sha_prefix16}', found {[p.name for p in any_existing]}"
+                    )
+                continue
+        else:
+            matches = sorted(cache_root.glob(f"{prefix}_*.npz"))
+            if not matches:
+                continue
+        if len(matches) > 1:
+            raise RuntimeError(f"Multiple matching cache files for {enc_key} in {cache_root}: {[p.name for p in matches]}")
         chosen = matches[0]
         loaded = np.load(chosen, allow_pickle=False)
         doc_emb = loaded["doc_emb"].astype(np.float32)
@@ -249,11 +268,19 @@ def load_cached_v3_embeddings(
         q_mat = loaded["q_mat"].astype(np.float32)
         if doc_emb.shape[0] != len(docs):
             raise RuntimeError(f"Cached doc_emb mismatch for {enc_key}: {doc_emb.shape[0]} != {len(docs)}")
+        if "corpus_sha256" in loaded.files and corpus_hex:
+            emb_hex = normalize_sha256_hex(str(loaded["corpus_sha256"].item()))
+            if emb_hex != corpus_hex:
+                raise RuntimeError(f"Embedded corpus_sha256 mismatch for {enc_key} in {chosen}: {emb_hex} != {corpus_hex}")
+        if "model_name" in loaded.files and str(loaded["model_name"].item()) != model_name:
+            raise RuntimeError(f"Embedded model_name mismatch for {enc_key} in {chosen}: {loaded['model_name'].item()} != {model_name}")
         if "pmids" in loaded.files:
             cached_pmids = [str(x) for x in loaded["pmids"].tolist()]
-            doc_pmids = [str(d["pmid"]) for d in docs]
             if cached_pmids != doc_pmids:
                 raise RuntimeError(f"Cached PMID ordering mismatch for {enc_key} in {chosen}")
+        if expected_q_keys is not None and not expected_q_keys.issubset(set(q_keys)):
+            missing = sorted(expected_q_keys - set(q_keys))
+            raise RuntimeError(f"Cached query keys missing for {enc_key} in {chosen}: {missing[:5]}")
         q_map = {k: q_mat[i] for i, k in enumerate(q_keys)}
         result[enc_key] = (doc_emb, q_map)
     return result

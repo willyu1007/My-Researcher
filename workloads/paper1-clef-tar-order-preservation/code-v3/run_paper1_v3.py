@@ -133,24 +133,49 @@ def paired_binary_contrast(left_bin: list[int], right_bin: list[int]) -> dict[st
     }
 
 
+def normalize_sha256_hex(digest: str) -> str:
+    """Normalize 'sha256:<hex>' or bare '<hex>' into lowercase 64-char hex."""
+    h = digest.strip().lower()
+    if h.startswith("sha256:"):
+        h = h[len("sha256:") :]
+    if len(h) < 16 or any(c not in "0123456789abcdef" for c in h):
+        raise ValueError(f"Invalid SHA-256 digest: {digest!r}")
+    return h
+
+
 def load_or_compute_embeddings(
     model_name: str,
     corpus_hash: str,
     doc_texts: list[str],
     query_items: list[tuple[str, str]],
+    doc_pmids: list[str] | None = None,
+    cache_dir: Path | None = None,
 ) -> tuple[np.ndarray, dict[str, np.ndarray], float]:
-    cache_root = Path(tempfile.gettempdir()) / "my_researcher_paper1_emb_cache"
+    cache_root = cache_dir if cache_dir is not None else (Path(tempfile.gettempdir()) / "my_researcher_paper1_emb_cache")
     cache_root.mkdir(parents=True, exist_ok=True)
     safe_model = model_name.replace("/", "__")
+    corpus_hex = normalize_sha256_hex(corpus_hash)
     q_hash = hashlib.sha256(canonical_json(query_items).encode("utf-8")).hexdigest()[:16]
-    cache_file = cache_root / f"{safe_model}_{corpus_hash[7:23]}_{q_hash}.npz"
+    expected_q_keys = [k for k, _ in query_items]
+    cache_file = cache_root / f"{safe_model}_{corpus_hex[:16]}_{q_hash}.npz"
     if cache_file.exists():
         t0 = time.perf_counter()
         loaded = np.load(cache_file, allow_pickle=False)
         doc_emb = loaded["doc_emb"].astype(np.float32)
-        q_keys = loaded["q_keys"].tolist()
+        q_keys = [str(k) for k in loaded["q_keys"].tolist()]
         q_mat = loaded["q_mat"].astype(np.float32)
-        return doc_emb, {str(k): q_mat[i] for i, k in enumerate(q_keys)}, time.perf_counter() - t0
+        if doc_emb.shape[0] != len(doc_texts):
+            raise RuntimeError(f"Cache row count mismatch in {cache_file}: {doc_emb.shape[0]} != {len(doc_texts)}")
+        if q_keys != expected_q_keys:
+            raise RuntimeError(f"Cache query key ordering mismatch in {cache_file}")
+        if "corpus_sha256" in loaded.files and normalize_sha256_hex(str(loaded["corpus_sha256"].item())) != corpus_hex:
+            raise RuntimeError(f"Cache embedded corpus_sha256 mismatch in {cache_file}")
+        if "model_name" in loaded.files and str(loaded["model_name"].item()) != model_name:
+            raise RuntimeError(f"Cache embedded model_name mismatch in {cache_file}")
+        if doc_pmids is not None and "pmids" in loaded.files:
+            if [str(x) for x in loaded["pmids"].tolist()] != doc_pmids:
+                raise RuntimeError(f"Cache PMID ordering mismatch in {cache_file}")
+        return doc_emb, {k: q_mat[i] for i, k in enumerate(q_keys)}, time.perf_counter() - t0
 
     t0 = time.perf_counter()
     embedder = TextEmbedding(
@@ -160,10 +185,20 @@ def load_or_compute_embeddings(
     )
     doc_emb = np.vstack(list(embedder.embed(doc_texts, batch_size=32))).astype(np.float32)
     doc_emb /= np.maximum(np.linalg.norm(doc_emb, axis=1, keepdims=True), 1e-12)
-    q_keys = [k for k, _ in query_items]
+    q_keys = expected_q_keys
     q_mat = np.vstack(list(embedder.embed([t for _, t in query_items], batch_size=32))).astype(np.float32)
     q_mat /= np.maximum(np.linalg.norm(q_mat, axis=1, keepdims=True), 1e-12)
-    np.savez(cache_file, doc_emb=doc_emb, q_keys=np.array(q_keys), q_mat=q_mat)
+    save_kwargs = {
+        "doc_emb": doc_emb,
+        "q_keys": np.array(q_keys),
+        "q_mat": q_mat,
+        "corpus_sha256": np.array(corpus_hex),
+        "q_hash": np.array(q_hash),
+        "model_name": np.array(model_name),
+    }
+    if doc_pmids is not None:
+        save_kwargs["pmids"] = np.array(doc_pmids)
+    np.savez(cache_file, **save_kwargs)
     return doc_emb, {k: q_mat[i] for i, k in enumerate(q_keys)}, time.perf_counter() - t0
 
 
@@ -786,7 +821,9 @@ def run_for_encoder(
         for idx, cname in enumerate(cnames):
             query_items.append((f"concept:{tid}:{idx}", query_prefix + cname))
 
-    doc_emb, q_map, emb_sec = load_or_compute_embeddings(model_name, corpus_hash, doc_texts, query_items)
+    doc_emb, q_map, emb_sec = load_or_compute_embeddings(
+        model_name, corpus_hash, doc_texts, query_items, doc_pmids=[str(p) for p in pmids_int]
+    )
 
     c_list, legal_list, hits_list = [], [], []
     single_raw_list, max_raw_list = [], []

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
 TREC-COVID Round-5 (50 topics, 0-2 human graded utility) Evaluation Runner:
-Evaluates three general bi-encoders (BGE-large, BGE-base, GTE-base, FP32 ONNX) on qrel-blind
-BM25 top-100 pools plus a full-66k-qrels BM25Okapi cross-check under two executable predicates:
+Evaluates three general bi-encoders (BGE-large, BGE-base, GTE-base, FP32 ONNX) on grade-blind,
+judgment-membership-scoped BM25 top-100 pools over each topic's TREC-COVID Round-5 judged set
+plus a full judged-set (66,334 pairs) BM25Okapi cross-check under two executable predicates:
   - Rule A (PubMed_PeerReviewed): metadata.pubmed_id != "" (doc-disjoint LOO L2-logistic probe)
   - Rule B (ClinEvidence_OR_4Concept): 4-concept clinical study-design OR (single-query & Follow_m-Max)
 All input/output paths are parameterized via CLI flags.
@@ -23,7 +24,6 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from fastembed import TextEmbedding
 from rank_bm25 import BM25Okapi
 from scipy.optimize import minimize
 from scipy.stats import spearmanr, wilcoxon
@@ -105,10 +105,11 @@ def build_qrel_blind_bm25_pools(
     pool_size: int = 100,
 ) -> tuple[dict[str, list[str]], dict[str, dict[str, float]]]:
     """
-    100% qrel-blind deterministic first-stage BM25 pool per topic over judged documents.
+    Grade-blind, judgment-membership-scoped deterministic first-stage BM25 pool per topic:
+    indexes each topic's Round-5 judged document set without reading 0/1/2 relevance grades.
     Returns:
       - pools_topM: qid -> list of top-M doc_ids ranked by BM25 (ties broken by doc_id)
-      - bm25_all_scores: qid -> {doc_id: normalized_bm25_score in [0, 1]} over ALL judged docs
+      - bm25_all_scores: qid -> {doc_id: normalized_bm25_score in [0, 1]} over ALL judged docs for qid
     """
     pools_topM: dict[str, list[str]] = {}
     bm25_all_scores: dict[str, dict[str, float]] = {}
@@ -164,6 +165,8 @@ def encode_with_cache(
         e_mat = z["extra_vecs"]
         print(f"  [cache hit] {encoder_name}: {d_mat.shape}", flush=True)
         return {did: d_mat[i] for i, did in enumerate(doc_ids)}, q_mat, e_mat
+
+    from fastembed import TextEmbedding
 
     ld = manifest["encoders"][encoder_name]["local_dir"]
     t0 = time.time()
@@ -646,6 +649,7 @@ def main() -> None:
     parser.add_argument("--manifest", type=Path, required=True, help="JSON manifest listing ONNX bi-encoder model paths/IDs")
     parser.add_argument("--out-dir", type=Path, required=True, help="Output directory for JSON report")
     parser.add_argument("--cache-dir", type=Path, default=Path("./trec_covid_cache"), help="Embedding cache directory")
+    parser.add_argument("--export-top100-pool", type=Path, default=None, help="Optional path to export TrecCovidFrozenBM25Top100@v1 JSON pool")
     args = parser.parse_args()
     DATA_DIR = args.data_dir
     MANIFEST_PATH = args.manifest
@@ -673,6 +677,34 @@ def main() -> None:
         clin_hits_count[did] = hits
         if hits >= 1:
             clin_eligible.add(did)
+
+    if args.export_top100_pool is not None:
+        frozen_pool = {
+            "schema_version": "TrecCovidFrozenBM25Top100@v1",
+            "source_archive_sha256": "120f42a7864d2214234537733c0d2c6684e42fdfafff2c5eacf98afca6656aa0",
+            "queries": [
+                {
+                    "_id": q["_id"],
+                    "query_text": ((q.get("text") or "") + " " + ((q.get("metadata") or {}).get("query") or "")).strip(),
+                }
+                for q in queries
+            ],
+            "pools_top100": pools_top100,
+            "qrels": {qid: {did: qrels[qid][did] for did in pids} for qid, pids in pools_top100.items()},
+            "docs": {
+                did: {
+                    "title": (docs[did].get("title") or "").strip(),
+                    "text": (docs[did].get("text") or "").strip(),
+                    "pubmed_eligible": did in pubmed_eligible,
+                    "clin_hits": int(clin_hits_count[did]),
+                    "clin_eligible": did in clin_eligible,
+                }
+                for did in unique_pool_ids
+            },
+        }
+        args.export_top100_pool.parent.mkdir(parents=True, exist_ok=True)
+        args.export_top100_pool.write_text(json.dumps(frozen_pool, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(f"Exported frozen BM25 top-100 pool ({len(unique_pool_ids)} docs) -> {args.export_top100_pool}", flush=True)
 
     # Diagnostic pool coverage stats
     pool_clin_multi = sum(1 for did in unique_pool_ids if clin_hits_count[did] >= 2)

@@ -335,44 +335,67 @@ def make_fig2(v3: dict, out_dir: Path) -> None:
     save_fig(fig, out_dir, "fig2_pareto_sweeps")
 
 
-def make_fig3(v3: dict, out_dir: Path) -> None:
-    """Fig 3: 3-panel bridge (Johnson LP + synthetic M^(k) bridge + CLEF fan-out AUROC scatter)."""
+def make_fig3(v3: dict, out_dir: Path, jlp_certs: dict | None = None) -> None:
+    """Fig 3: 3-panel bridge (Johnson LP through k=300 + synthetic M^(k) bridge + CLEF fan-out AUROC scatter)."""
     fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(10.2, 2.80))
     fig.subplots_adjust(wspace=0.28)
 
-    curve = v3["johnson_lp"]["full_curve_2_to_200"]
-    ks = np.array([r["k"] for r in curve], dtype=float)
-    rhos = np.array([r["rho_half"] for r in curve], dtype=float)
-    lbs = np.array([r["theorem23_lb"] for r in curve], dtype=float)
-    ratios = np.array([r["rho_half_over_k"] for r in curve], dtype=float)
+    if jlp_certs is not None and "certificates" in jlp_certs:
+        certs = sorted(jlp_certs["certificates"], key=lambda r: int(r["k"]))
+        ks = np.array([r["k"] for r in certs], dtype=float)
+        rhos = np.array([r["rho_half_float"] for r in certs], dtype=float)
+        lbs = np.array([r["theorem23_lb"] for r in certs], dtype=float)
+        ratios = np.array([r["rho_half_over_k"] for r in certs], dtype=float)
+    else:
+        curve = v3["johnson_lp"]["full_curve_2_to_200"]
+        ks = np.array([r["k"] for r in curve], dtype=float)
+        rhos = np.array([r["rho_half"] for r in curve], dtype=float)
+        lbs = np.array([r["theorem23_lb"] for r in curve], dtype=float)
+        ratios = np.array([r["rho_half_over_k"] for r in curve], dtype=float)
 
-    ax1.plot(ks, rhos, "-", color="#1f5a99", lw=1.75, label="Exact LP $\\rho_{1/2}(k)$")
-    ax1.plot(ks, lbs, "--", color="#d62828", lw=1.4, label="Thm. 2.3 LB $\\max(0, k/18{-}1)$")
+    mask_200 = ks <= 200
+    ax1.plot(ks[mask_200], rhos[mask_200], "-", color="#1f5a99", lw=1.75, label="Exact LP $\\rho_{1/2}(k)$")
+    if np.any(ks > 200):
+        idx_200 = int(np.where(ks == 200)[0][0])
+        ax1.plot(ks[idx_200:], rhos[idx_200:], "--", color="#1f5a99", lw=1.45)
+        ax1.scatter(ks[ks > 200], rhos[ks > 200], s=20, color="#1f5a99", zorder=4)
+    ax1.plot(ks, lbs, "--", color="#d62828", lw=1.35, label="Thm. 2.3 LB $\\max(0, k/18{-}1)$")
     ax1.axvline(18, color="#888888", linestyle=":", lw=0.8)
-    ax1.text(22, 2.3, "$k{=}18$", fontsize=6.5, color="#555555")
-    ax1.set_xlim(0, 205)
-    ax1.set_ylim(-0.4, 16.5)
+    ax1.text(24, 3.3, "$k{=}18$", fontsize=6.4, color="#555555")
+    xmax = 312 if np.max(ks) >= 300 else 205
+    ymax = 24.5 if np.max(ks) >= 300 else 16.5
+    ax1.set_xlim(0, xmax)
+    ax1.set_ylim(-0.5, ymax)
+    if np.max(ks) >= 300:
+        ax1.set_xticks([0, 100, 200, 300])
     ax1.set_xlabel("Disjunction Fan-Out $k$")
     ax1.set_ylabel("Half-Optimal Width $\\rho_{1/2}(k)$")
-    ax1.set_title("(a) Johnson $J(3k,k)$ Exact LP")
+    ax1.set_title("(a) Johnson $J(3k,k)$ Exact LP ($k \\leq 300$)")
     ax1.grid(linestyle=":", alpha=0.45)
     ax1.legend(loc="lower right", frameon=True, framealpha=0.94, edgecolor="#cccccc",
-               borderpad=0.22, fontsize=6.4)
+               borderpad=0.22, fontsize=6.3)
 
     ax_in = inset_axes(
         ax1, width="100%", height="100%",
-        bbox_to_anchor=(0.17, 0.56, 0.44, 0.38), bbox_transform=ax1.transAxes,
+        bbox_to_anchor=(0.13, 0.60, 0.42, 0.35), bbox_transform=ax1.transAxes,
         loc="lower left", borderpad=0,
     )
-    ax_in.plot(ks, ratios, color="#1f5a99", lw=1.2)
+    ax_in.plot(ks[mask_200], ratios[mask_200], color="#1f5a99", lw=1.2)
+    if np.any(ks > 200):
+        idx_200 = int(np.where(ks == 200)[0][0])
+        ax_in.plot(ks[idx_200:], ratios[idx_200:], "--", color="#1f5a99", lw=1.05)
+        ax_in.scatter(ks[ks > 200], ratios[ks > 200], s=11, color="#1f5a99", zorder=4)
     ax_in.axhline(1.0 / 18.0, color="#d62828", linestyle="--", lw=0.85)
-    ax_in.set_xlim(0, 205)
-    ax_in.set_ylim(0, 0.090)
-    ax_in.set_xticks([0, 100, 200])
+    ax_in.set_xlim(0, xmax)
+    ax_in.set_ylim(0, 0.092)
+    ax_in.set_xticks([0, 100, 200, 300] if np.max(ks) >= 300 else [0, 100, 200])
     ax_in.set_yticks([0.0, 0.056, 0.08])
-    ax_in.tick_params(labelsize=5.8, pad=1.5)
-    ax_in.set_title("$\\rho_{1/2}(k)/k$", fontsize=6.4, pad=2)
-    ax_in.text(196, 0.068, "0.0759", ha="right", va="top", fontsize=5.8, color="#1f5a99", fontweight="bold")
+    ax_in.tick_params(labelsize=5.7, pad=1.5)
+    ax_in.set_title("$\\rho_{1/2}(k)/k$", fontsize=6.3, pad=2)
+    if np.max(ks) >= 300:
+        ax_in.text(302, 0.068, "0.0768", ha="right", va="top", fontsize=5.6, color="#1f5a99", fontweight="bold")
+    else:
+        ax_in.text(196, 0.068, "0.0759", ha="right", va="top", fontsize=5.8, color="#1f5a99", fontweight="bold")
     ax_in.grid(linestyle=":", alpha=0.35)
 
     syn = v3["synthetic_kneser_bridge_k3_to_40"]
@@ -443,19 +466,21 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Generate Paper 1 v4 SIGIR figures.")
     parser.add_argument("--v3-evidence", required=True)
     parser.add_argument("--sprint-evidence", required=True)
+    parser.add_argument("--jlp-certs", default=None, help="Optional johnson_lp_rational_certificates.json to plot all 64 points through k=300")
     parser.add_argument("--out-dir", required=True)
     args = parser.parse_args()
 
     configure_style()
     v3 = json.loads(Path(args.v3_evidence).read_text(encoding="utf-8"))
     sprint = json.loads(Path(args.sprint_evidence).read_text(encoding="utf-8"))
+    jlp_certs = json.loads(Path(args.jlp_certs).read_text(encoding="utf-8")) if args.jlp_certs else None
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     make_fig0_theory_geometry(out_dir)
     make_fig1(v3, sprint, out_dir)
     make_fig2(v3, out_dir)
-    make_fig3(v3, out_dir)
+    make_fig3(v3, out_dir, jlp_certs=jlp_certs)
     print("Generated fig0_theory_geometry, fig1_cells_l123, fig2_pareto_sweeps, fig3_theory_and_fanout in", out_dir)
 
 
