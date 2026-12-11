@@ -25,7 +25,9 @@ import {
   type WriterRevisionOutput,
   type WritingProjectContext,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-writing-contracts';
+import type { CompiledWritingKnowledgeBundle } from '@paper-engineering-assistant/shared/research-lifecycle/paper-writing-knowledge-contracts';
 import type { HeterogeneousRunnerRegistry } from './heterogeneous-cli-runner.js';
+import { renderKnowledgePromptDigest } from './knowledge-query-service.js';
 
 export interface RoleRunnerAssignment {
   role_slot: PaperWritingRoleSlot;
@@ -130,6 +132,7 @@ export interface PanelRoundPromptContext {
   prior_off_limits_ids: readonly string[];
   prior_fixed_pending_verification_ids: readonly string[];
   prior_delta_summary: string | null;
+  knowledge_bundle?: CompiledWritingKnowledgeBundle | null;
 }
 
 export function buildPanelistPrompt(
@@ -188,6 +191,8 @@ export function buildPanelistPrompt(
     '',
     'Claim-to-Evidence Ledger:',
     ledgerSummary,
+    ctx.knowledge_bundle ? '' : null,
+    ctx.knowledge_bundle ? renderKnowledgePromptDigest(ctx.knowledge_bundle) : null,
     '',
     'Pre-Review Deterministic Gate Report:',
     gateSummary,
@@ -208,6 +213,7 @@ export function buildAuthorTriagePrompt(options: {
   round_index: number;
   findings: readonly ReviewFinding[];
   pre_review_gate_report: DeterministicSubmissionGateReport;
+  knowledge_bundle?: CompiledWritingKnowledgeBundle | null;
 }): string {
   return [
     'You are the Author Factual Triage Coordinator (read-only verification phase).',
@@ -221,6 +227,8 @@ export function buildAuthorTriagePrompt(options: {
     '4. Use "rejected_with_evidence" with off_limits_after_close=true for false positives or out-of-scope demands.',
     '5. Use "deferred_human_scope" if a verified P0/P1 genuinely requires human PI scope approval or a heavy new external GPU experiment.',
     '6. Use "accepted_fix" or "scoped_clarify" for verified real defects that can be fixed in the manuscript/supplement.',
+    options.knowledge_bundle ? '' : null,
+    options.knowledge_bundle ? renderKnowledgePromptDigest(options.knowledge_bundle) : null,
     '',
     'Deterministic Gate Summary:',
     JSON.stringify({
@@ -234,7 +242,9 @@ export function buildAuthorTriagePrompt(options: {
     '',
     'Findings to triage:',
     JSON.stringify(options.findings, null, 2),
-  ].join('\n');
+  ]
+    .filter((line): line is string => line !== null)
+    .join('\n');
 }
 
 export function buildManuscriptWriterPrompt(options: {
@@ -243,6 +253,7 @@ export function buildManuscriptWriterPrompt(options: {
   findings: readonly ReviewFinding[];
   dispositions: readonly FindingDisposition[];
   pre_review_gate_report: DeterministicSubmissionGateReport;
+  knowledge_bundle?: CompiledWritingKnowledgeBundle | null;
 }): string {
   const actionable = options.dispositions.filter(
     (d) => d.disposition === 'accepted_fix' || d.disposition === 'scoped_clarify',
@@ -264,6 +275,8 @@ export function buildManuscriptWriterPrompt(options: {
     '2. NEVER fabricate or alter empirical numbers relative to raw experiment outputs or the claim-evidence ledger.',
     '3. Keep edits tight and surgical so the manuscript stays strictly within the venue page budget and maintains zero Overfull hbox warnings.',
     '4. Do NOT touch rejected or deferred findings.',
+    options.knowledge_bundle ? '' : null,
+    options.knowledge_bundle ? renderKnowledgePromptDigest(options.knowledge_bundle) : null,
     '',
     'Pre-Review Deterministic Gate Issues:',
     JSON.stringify(
@@ -281,7 +294,9 @@ export function buildManuscriptWriterPrompt(options: {
     '',
     'Verified Actionable Findings & Dispositions to Apply:',
     JSON.stringify(actionableDetails, null, 2),
-  ].join('\n');
+  ]
+    .filter((line): line is string => line !== null)
+    .join('\n');
 }
 
 export interface PanelExecutionResult {
@@ -406,6 +421,7 @@ export class MultiRoundReviewPanelService {
     round_index: number;
     findings: readonly ReviewFinding[];
     pre_review_gate_report: DeterministicSubmissionGateReport;
+    knowledge_bundle?: CompiledWritingKnowledgeBundle | null;
     saveTrace: (artifactName: string, payload: unknown) => Promise<string>;
   }): Promise<{ outcome: HeterogeneousRunnerOutcome | null; output: AuthorTriageOutput | null }> {
     const result = await this.invokeWithFallback({
@@ -432,6 +448,7 @@ export class MultiRoundReviewPanelService {
     findings: readonly ReviewFinding[];
     dispositions: readonly FindingDisposition[];
     pre_review_gate_report: DeterministicSubmissionGateReport;
+    knowledge_bundle?: CompiledWritingKnowledgeBundle | null;
     saveTrace: (artifactName: string, payload: unknown) => Promise<string>;
   }): Promise<{ outcome: HeterogeneousRunnerOutcome | null; output: WriterRevisionOutput | null }> {
     const result = await this.invokeWithFallback({

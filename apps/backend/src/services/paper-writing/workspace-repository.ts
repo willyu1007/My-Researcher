@@ -15,6 +15,7 @@ import type {
   MultiRoundReviewRoundRecord,
   WritingProjectContext,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-writing-contracts';
+import type { CompiledWritingKnowledgeBundle } from '@paper-engineering-assistant/shared/research-lifecycle/paper-writing-knowledge-contracts';
 
 const SAFE_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/;
 
@@ -56,6 +57,8 @@ export interface PaperWritingWorkspaceRepository {
   createProject(context: WritingProjectContext): Promise<WritingProjectContext>;
   loadProject(projectId: string): Promise<WritingProjectContext | null>;
   listProjects(): Promise<WritingProjectContext[]>;
+  saveKnowledgeBundle(bundle: CompiledWritingKnowledgeBundle): Promise<string>;
+  loadKnowledgeBundle(projectId: string): Promise<CompiledWritingKnowledgeBundle | null>;
   getRoundDirectory(projectId: string, roundIndex: number): string;
   saveTraceArtifact(
     projectId: string,
@@ -125,6 +128,19 @@ export class FilePaperWritingWorkspaceRepository implements PaperWritingWorkspac
       }
     }
     return projects.sort((left, right) => left.project_id.localeCompare(right.project_id));
+  }
+
+  async saveKnowledgeBundle(bundle: CompiledWritingKnowledgeBundle): Promise<string> {
+    assertSafeIdentifier(bundle.project_id, 'project_id');
+    const bundlePath = path.join(this.projectDir(bundle.project_id), 'knowledge-bundle.json');
+    await atomicWriteJson(bundlePath, bundle);
+    return path.relative(this.projectDir(bundle.project_id), bundlePath).replaceAll('\\', '/');
+  }
+
+  async loadKnowledgeBundle(projectId: string): Promise<CompiledWritingKnowledgeBundle | null> {
+    return readJsonIfExists<CompiledWritingKnowledgeBundle>(
+      path.join(this.projectDir(projectId), 'knowledge-bundle.json'),
+    );
   }
 
   async saveTraceArtifact(

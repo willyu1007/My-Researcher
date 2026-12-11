@@ -97,7 +97,7 @@
   - `pnpm typecheck`, `pnpm lint`, `packages/shared` tests, and `paper-writing` + `M-001` non-regression tests pass cleanly.
   - Full-lifecycle upstream repository fixture compiles into a schema-valid `WritingProjectContext` + `CompiledWritingKnowledgeBundle` + grounded `.bib` with intact provenance hashes, preserved negative results / forbidden overclaims, fail-closed hash-drift rejection, and zero silent numeric drift (`phase2-upstream-knowledge-projection`).
   - External local CS LaTeX directory (including real Paper 1 SIGIR scratch copy) compiles via `import-local` into identical contracts accepted seamlessly by `query-knowledge`, `gates`, and `review` (`phase2-local-import-parity`).
-- Verification: `phase2-upstream-knowledge-projection`, `phase2-local-import-parity`.
+- Verification: `phase2-upstream-knowledge-projection` (passed), `phase2-local-import-parity` (passed). **Phase 2 closed (2026-12-11)**.
 - Recovery: Purely additive modules under `packages/shared` and `apps/backend/src/services/paper-writing/`; read-only projections leave upstream repositories untouched and revert cleanly with zero migration impact.
 
 ### Phase 3 — Formal Backend Persistence & Desktop Paper Writing Workbench (provisional)

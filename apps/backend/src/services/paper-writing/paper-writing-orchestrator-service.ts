@@ -201,6 +201,7 @@ export class PaperWritingOrchestratorService {
       project.max_rounds,
       options.maxRoundsOverride ?? project.max_rounds,
     );
+    const knowledgeBundle = await this.repository.loadKnowledgeBundle(projectId);
     const existingRounds = await this.repository.listRoundRecords(projectId);
     const lastRound = existingRounds[existingRounds.length - 1] ?? null;
 
@@ -249,6 +250,7 @@ export class PaperWritingOrchestratorService {
           prior_off_limits_ids: priorOffLimitsIds,
           prior_fixed_pending_verification_ids: priorFixedPendingIds,
           prior_delta_summary: priorDeltaSummary,
+          knowledge_bundle: knowledgeBundle,
         },
         saveTrace,
       );
@@ -265,6 +267,7 @@ export class PaperWritingOrchestratorService {
           round_index: roundIndex,
           findings: allFindings,
           pre_review_gate_report: preReviewGate,
+          knowledge_bundle: knowledgeBundle,
           saveTrace,
         });
         authorTriageOutcome = triage.outcome;
@@ -289,6 +292,7 @@ export class PaperWritingOrchestratorService {
           findings: allFindings,
           dispositions,
           pre_review_gate_report: preReviewGate,
+          knowledge_bundle: knowledgeBundle,
           saveTrace,
         });
         writerRevisionOutcome = writerResult.outcome;
