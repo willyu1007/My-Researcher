@@ -4,9 +4,9 @@
 Build a formal CS top-conference English LaTeX paper writing management and cross-model heterogeneous multi-round review panel capability in `My-Researcher`—starting from a rock-solid CLI-first agent orchestration core and converging into a full backend + desktop workbench module—that deeply reuses accumulated upstream literature, topic-selection, and paper-implementation knowledge with minimal human intervention.
 
 ## Progress
-- State: planned
-- Current phase: Phase 0 — Opened (awaiting Phase 1 planning)
-- Next step: Plan Phase 1 (`task-plan`) to settle the cross-model CLI runner lineup, shared debate-semantics extraction boundary, and concrete executable steps before moving kickoff to `ready`.
+- State: in-progress
+- Current phase: Phase 1 — Execution Core, Shared Debate Semantics & Heterogeneous Review Panel (authorized through phase 1)
+- Next step: Implement Phase 1 Step 1 (`packages/shared/src/research-lifecycle/research-debate-convergence-primitives.ts` and `paper-writing-contracts.ts`) followed by the file-backed repository, deterministic gates, 3-family CLI runner layer, multi-round orchestrator, and CLI entrypoint.
 - Blocker: none
 
 ## Done when

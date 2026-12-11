@@ -4,35 +4,50 @@
 
 In `My-Researcher` today, the research lifecycle ends at an immutable numeric handoff rather than manuscript authoring or peer-review simulation:
 - `literature-processing` owns managed literature ingestion, fulltext preprocessing, chunk embeddings, and retrieval.
-- `topic-selection` (`T-150`, `T-153`) owns retrieval-native Debate (`debate-retrieval-request`), linked multi-round carry-over (`delta_hash`, `prior_role_artifact_hashes`), and the `F-003` product-driven `codex_cli` execution line (`codex app-server`, isolated `CODEX_HOME`, scoped per-attempt MCP handles, per-role reasoning tiers, full trace provenance).
-- `paper-implementation` (`T-156`, `T-159`) owns motive evidence boards, validation cycles, sealed scientific observations, negative-result reviews, trace-integrity and claim-boundary debates (`paper-implementation-trace-debate-semantics.ts`, `paper-implementation-p1-runtime-review-service.ts`), and `PaperImplementationWritingDeliveryService` (`ScientificWritingDelivery`), which explicitly projects immutable numeric rows without generating prose, LaTeX, figures, or review cycles.
-
-No `paper-writing` module, manuscript version manager, LaTeX/visual-QA/reproducibility tool surface, or cross-model heterogeneous multi-round review panel currently exists in the repository.
+- `topic-selection` (`T-150`, `T-153`) owns retrieval-native Debate (`debate-retrieval-request`), linked multi-round carry-over (`delta_hash`, `prior_role_artifact_hashes`), `TopicSelectionBoundedDebateCoreService` (append-only role turns, parallel fan-out `DivergentDebateLoopResult`, `loop_transcript_hash`), and the `F-003` product-driven `codex_cli` execution line (`TopicSelectionCodexCliRunnerService`: isolated `CODEX_HOME`, non-throwing `RunOutcome`, observed `runner_version`, scoped MCP handles, full trace provenance).
+- `paper-implementation` (`T-156`, `T-159`) owns motive evidence boards, validation cycles, sealed scientific observations, negative-result reviews, `paper-implementation-trace-debate-semantics.ts` (1-to-1 finding-to-disposition coverage, non-empty evidence refs for `resolved`/`rebutted`, single shared evaluator across runtime and admission), `paper-implementation-debate-policy.ts` (deterministic tier upgrade when skeptic findings exist), and `PaperImplementationWritingDeliveryService` (`ScientificWritingDelivery`), which projects immutable numeric rows without generating prose, LaTeX, figures, or review cycles.
+- Local toolchain verified on host (2026-12-11): `codex 0.174.0` (`~/.codex-my-researcher` present), `claude 2.1.289` (`~/.claude` present, supports `--print --output-format json --json-schema --restricted --no-session-persistence --tools --effort`), `gemini 0.70.0` (`~/.gemini` present, supports `-p -o json --approval-mode plan --sandbox`), TeX Live 2024 (`pdflatex`, `bibtex`), `pdfinfo`, `pdftoppm`, `python3 3.12.6`, `node v26.5.0`, `pnpm 9.0.0`.
 
 ## Settled design and boundaries
 
-The following product and architectural boundaries are settled from user confirmation and repository inspection:
-1. **Target destination & pacing**: The end state is a formal `My-Researcher` core module (backend persistence + desktop Paper Writing & Review Workbench), delivered by building the CLI-first agent orchestration core and shared contracts solid first (Phase 1–2) before locking Prisma persistence and desktop UI (Phase 3).
+1. **Progressive B-then-A module architecture**:
+   - All Phase 1 domain contracts and debate-convergence evaluators live as pure, zero-side-effect TypeScript modules in `packages/shared/src/research-lifecycle/`.
+   - All Phase 1 writing/review orchestration services live in `apps/backend/src/services/paper-writing/` and depend strictly on a `PaperWritingWorkspaceRepository` interface—backed by versioned local JSON/artifact files in Phase 1–2 and swapped seamlessly to a Prisma repository in Phase 3 without rewriting orchestration or contracts.
+   - A thin CLI entrypoint (`scripts/paper-writing-cli.mjs`) drives the Phase 1–2 services directly from the terminal.
 2. **Scope boundary**: Strictly CS top-conference English LaTeX manuscripts (main paper, optional companion proof note, anonymous reproducibility supplement, venue profiles). Chinese papers, degree theses, and opening proposals are excluded.
-3. **Reuse of existing repository debate & execution patterns**:
-   - **Debate & disposition semantics (share/reuse)**: Reuse the proven role-chain and fail-closed verification invariants from `paper-implementation-trace-debate-semantics.ts` (`support_mapper -> skeptic -> reconcile -> arbiter`, exact 1-to-1 finding-to-disposition coverage, non-empty evidence citation required for `resolved`/`rebutted` dispositions, single shared evaluator across runtime and admission) and linked-round carry-over / on-demand evidence retrieval from `T-150`.
-   - **CLI execution & provenance (`F-003` extension)**: Extend `F-003`'s isolated CLI runner, per-role reasoning effort, scoped MCP handle gating, and full trace artifact provenance to support **cross-model heterogeneous runners** rather than OpenAI Codex alone.
-   - **Read/write sandbox separation**: Cold-read review panelists run strictly in `read-only` sandboxes (inspecting `.tex`, proofs, raw code/JSON, compiled PDFs, rendered page PNGs); only Writer / Typesetter / Packager roles receive scoped workspace-write access and deterministic build/check tools.
-4. **Cross-model heterogeneous multi-round review & minimal human intervention**:
-   - Distinct model families staff specialized cold-read roles (Theory/Math Referee, Code-to-Table & Experiment Auditor, Venue Area Chair, Layout/Visual & Double-Blind Inspector).
-   - Multi-round convergence enforces: (a) author-side factual triage before editing, (b) explicit `off-limits` ledger for rejected/closed findings, (c) delta-scoped re-review, (d) frozen acceptance criteria per cycle, and (e) a hard round cap (e.g., max 4 rounds).
-   - Human PI intervention is minimized to two conditions: unresolved verified P0/P1 findings at round cap (or requiring scope/experiment decisions), and final convergence sign-off.
-5. **Upstream knowledge priority + import parity**: Full-lifecycle upstream knowledge reuse (`literature-processing` + `topic-selection` + `experiment-foundation` + `paper-implementation`) is the primary recommended entry path; external local-directory import is supported through an adapter mapping into the exact same `WritingProjectContext` contract.
+3. **Debate & convergence semantics (modeled directly on `paper-implementation-trace-debate-semantics.ts` & `T-150`)**:
+   - Pure shared module `packages/shared/src/research-lifecycle/research-debate-convergence-primitives.ts` enforces:
+     - Unique finding IDs, severity (`P0`–`P3`), exact locator, falsifiable evidence, and reviewer challenge field.
+     - Exact 1-to-1 finding-to-disposition coverage (`accepted_fix`, `scoped_clarify`, `rejected_with_evidence`); every disposition cites non-empty verification evidence (file/line, script output, or theorem step).
+     - `off_limits_finding_ids` carry-over across delta rounds so rejected/closed findings cannot silently reopen unless invalidated by new evidence.
+     - Deterministic convergence evaluator: converges when verified open P0/P1 count = 0 and all deterministic submission gates pass; hard-stops and escalates a concise residual packet to the human PI if verified P0/P1 findings remain at `max_rounds` (default 4) or require a human scope/experiment choice.
+   - Existing `M-001` debate services are NOT modified in Phase 1 (zero regression risk).
+4. **Cross-model heterogeneous runner layer & read/write sandbox separation**:
+   - `HeterogeneousRunnerAdapter` standardizes execution across model families (`codex`, `claude`, `gemini`, plus `mocked` for deterministic unit/integration tests) using non-throwing `RunOutcome` (`succeeded | failed` with full trace events, observed binary version, model ID, reasoning effort, usage, and stderr tail).
+   - **Cold-read reviewers run strictly `read-only`**:
+     - `codex`: isolated `CODEX_HOME`, `sandbox: read-only`, structured output schema.
+     - `claude`: `--print --output-format json --json-schema <schema> --restricted --no-session-persistence --tools Read,Grep,Glob`.
+     - `gemini`: `-p <prompt> -o json --approval-mode plan` (read-only mode).
+   - **Author / Writer / Typesetter / Packager roles** receive workspace-scoped write access strictly confined to the active manuscript workspace directory, paired with deterministic build/verification tools.
+   - Default heterogeneous role mapping (overridable per venue/run config):
+     - Theory & Math Referee -> `claude` (read-only, high/xhigh effort)
+     - Code-to-Table & Experiment Auditor -> `codex` (read-only, high effort)
+     - Venue Area Chair -> `gemini` (read-only, plan mode)
+     - Layout, Visual & Double-Blind Inspector -> deterministic gate runner + multimodal visual check (`claude` or `gemini` reading rendered page PNGs)
+     - Writer / Triage / Typesetter / Packager -> `codex` (workspace-write scoped to manuscript workspace)
+5. **Deterministic submission gates** (`deterministic-latex-gates.ts`):
+   - Multi-pass `pdflatex` + `bibtex` compilation (0 errors, 0 Overfull `\hbox` warnings over threshold).
+   - Strict venue page-budget verification via `pdfinfo` and `pdftotext` (e.g., SIGIR: strict 9.00 body pages + Page 10 pure `REFERENCES`).
+   - High-DPI page rasterization via `pdftoppm` for visual audit artifacts.
+   - Double-blind zero-leak scan across `.tex`, compiled PDF text, and supplement files (rejecting configured personal usernames, local host paths, private repo links, non-anonymous emails).
+   - Optional clean-`/tmp` reproducibility verification when the manifest declares an offline reproduction command.
 
 ## Interfaces and contracts
 
-Detailed schemas are not yet finalized and will be settled during Phase 1–2 planning. The planned boundary contracts are:
-- **`WritingProjectContext`**: Canonical read-only upstream knowledge + local-import bundle (Claim-to-Evidence Ledger, sealed numeric rows, BibTeX/literature refs, topic/debate/negative-result context, raw code/result pointers, target venue profile).
-- **`HeterogeneousRunnerAdapter`**: Model-family-agnostic CLI/agent execution interface emitting uniform trace provenance (`provider_id`, `model_id`, `runner_version`, `role_slot`, `reasoning_effort`, `sandbox_mode`, `trace_artifact_ref`, `usage`, `tool_calls`).
-- **`MultiRoundReviewPacket` & `FindingDispositionLedger`**: Versioned round artifacts carrying per-panelist structured findings (`P0`–`P3`, locator, falsifiable evidence, reviewer challenge), author triage dispositions (`accepted_fix` / `scoped_clarify` / `rejected_with_evidence`), `off_limits_finding_ids`, and convergence/escalation status.
-- **`DeterministicSubmissionGateReport`**: Machine-checked results for LaTeX compile (0 errors, 0 Overfull), strict venue page budget, rendered visual check artifacts, double-blind zero-leak scan, and clean-environment supplement reproduction.
-
-### Unsettled before Phase 1 kickoff
-- Exact CLI runner lineup and credential/isolation setup for non-Codex model families (e.g., Claude Code CLI, Gemini CLI, or provider fallback).
-- Exact shared-package extraction boundary between `paper-implementation-trace-debate-semantics.ts` / `T-150` and `paper-writing` to maximize reuse without regressing `M-001`.
-- Exact read-surface projection contract for `literature-processing`, `topic-selection`, and `paper-implementation` upstream knowledge compilation.
+Phase 1 defines and AJV-validates the following core contracts in `packages/shared/src/research-lifecycle/`:
+- **`VenueProfile`**: `venue_id` (`sigir | acl | vldb | www | neurips | custom`), `body_page_limit`, `references_unlimited`, `double_blind`, `latex_class`, `overfull_pt_limit`, `default_max_rounds`.
+- **`WritingProjectContext`**: `project_id`, `source_mode` (`my_researcher_upstream | local_import`), `venue_profile`, `workspace_root`, `manuscript_entry_tex`, `proof_note_tex?`, `supplement_root?`, `claim_evidence_ledger[]`, `forbidden_identity_terms[]`, `repro_command?`.
+- **`HeterogeneousRunnerOutcome`**: `{ status: 'succeeded' | 'failed', runner_family: 'codex' | 'claude' | 'gemini' | 'mocked', runner_version, model_id, role_slot, sandbox_mode: 'read-only' | 'workspace-write', reasoning_effort, structured_output?, raw_message?, usage?, trace_artifact_ref, error_code?, stderr_tail? }`.
+- **`MultiRoundReviewPacket` & `FindingDispositionLedger`**: Per-round panelist outputs (`round_index`, `delta_base_hash`, `findings[]`), author factual triage (`dispositions[]`, `off_limits_ids[]`), `open_p0_p1_count`, `decision` (`converged | continue_delta_round | escalate_to_human`).
+- **`DeterministicSubmissionGateReport`**: `compile_ok`, `overfull_count`, `body_page_count`, `references_start_page`, `rendered_page_pngs[]`, `blind_leak_hits[]`, `repro_check_status`.
+- **`PaperWritingWorkspaceRepository`**: Async repository interface (`createProject`, `loadProject`, `saveRoundArtifacts`, `appendLedgerSnapshot`, `recordEscalation`) implemented first on disk (`rounds/r##/...`) and later via Prisma in Phase 3.

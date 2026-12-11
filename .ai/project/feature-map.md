@@ -73,7 +73,7 @@
 
 | Task | Status | Dev Docs |
 | --- | --- | --- |
-| T-160 paper-writing-management-and-review-panel | planned | dev-docs/active/paper-writing-management-and-review-panel |
+| T-160 paper-writing-management-and-review-panel | in-progress | dev-docs/active/paper-writing-management-and-review-panel |
 
 ## M-001 LLM Research Lifecycle v1
 
