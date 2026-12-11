@@ -35,6 +35,10 @@ import {
 } from './PaperWorkspaceRightPanel';
 import { InlineDecisionCards } from './InlineDecisionCards';
 import { ExperimentAndWritingCards } from './ExperimentAndWritingCards';
+import {
+  PaperWritingEntryCard,
+  type PaperWritingLaunchContext,
+} from '../paper-writing/PaperWritingEntryCard';
 import { QuickAddLiteratureModal } from './QuickAddLiteratureModal';
 import { WorkspaceLiteratureView } from './WorkspaceLiteratureView';
 import { LiteratureContentProcessingSettingsPanel } from '../literature/settings/LiteratureContentProcessingSettingsPanel';
@@ -104,7 +108,10 @@ export interface PaperWorkspaceShellProps {
   platform: NodeJS.Platform;
   themeMode: ThemeMode;
   onChangeThemeMode: (mode: ThemeMode) => void;
-  onOpenTool: (tool: 'literature_advanced' | 'experiment_foundation') => void;
+  onOpenTool: (
+    tool: 'literature_advanced' | 'experiment_foundation' | 'paper_writing',
+    context?: PaperWritingLaunchContext,
+  ) => void;
   draftStore?: PaperWorkspaceDraftStore;
   onDraftStoreChange?: Dispatch<SetStateAction<PaperWorkspaceDraftStore>>;
 }
@@ -1272,6 +1279,15 @@ export function PaperWorkspaceShell({
           setActiveSurface('settings');
         }}
         onOpenExperimentFoundation={() => onOpenTool('experiment_foundation')}
+        onOpenPaperWriting={() =>
+          onOpenTool('paper_writing', {
+            workspaceId: activeWorkspace?.id ?? null,
+            workspaceTitle: activeWorkspace?.display_title ?? null,
+            workspaceRoot: activeWorkspace?.workspace_dir ?? null,
+            projectId: null,
+            initialViewMode: 'overview',
+          })
+        }
         onRequestRename={(item) => setRenameTarget(item)}
         onParkWorkspace={async (item) => {
           await paperWorkspaceApi.updateWorkspace(item.workspace.id, { shelf_status: 'parked' });
@@ -1596,6 +1612,12 @@ export function PaperWorkspaceShell({
                           await refreshWorkspaceList();
                         }}
                         onOpenExperimentFoundation={() => onOpenTool('experiment_foundation')}
+                      />
+                      <PaperWritingEntryCard
+                        key={`writing:${activeWorkspace.id}`}
+                        workspace={activeWorkspace}
+                        forceVisible={Boolean(projection.writing_delivery)}
+                        onOpenPaperWriting={(ctx) => onOpenTool('paper_writing', ctx)}
                       />
                     </>
                   )}

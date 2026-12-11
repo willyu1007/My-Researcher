@@ -63,6 +63,7 @@ const allowedGovernancePathPrefixes = [
   '/paper-workspaces/',
   '/paper-projects/',
   '/paper-implementation/',
+  '/paper-writing/',
   '/topic-selection/',
   '/experiment-foundation/',
   '/literature/',

@@ -24,6 +24,7 @@ export interface PaperWorkspaceSidebarProps {
   onOpenQuickAddLiterature: () => void;
   onOpenSettings: () => void;
   onOpenExperimentFoundation: () => void;
+  onOpenPaperWriting?: () => void;
   // D12 status actions
   onRequestRename: (item: PaperWorkspaceListItem) => void;
   onParkWorkspace: (item: PaperWorkspaceListItem) => void;
@@ -53,6 +54,7 @@ export function PaperWorkspaceSidebar({
   onOpenQuickAddLiterature,
   onOpenSettings,
   onOpenExperimentFoundation,
+  onOpenPaperWriting,
   onRequestRename,
   onParkWorkspace,
   onReactivateWorkspace,
@@ -464,6 +466,19 @@ export function PaperWorkspaceSidebar({
               >
                 <span>实验底座</span>
               </button>
+              {onOpenPaperWriting && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="pw-menu-item"
+                  onClick={() => {
+                    setUserMenuOpen(false);
+                    onOpenPaperWriting();
+                  }}
+                >
+                  <span>论文写作与评审</span>
+                </button>
+              )}
             </div>
           </>
         )}

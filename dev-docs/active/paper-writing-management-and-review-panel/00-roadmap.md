@@ -136,18 +136,18 @@
 - Verification: `phase3-persistence-and-api-closure` (passed). **Phase 3A closed (2026-12-11)**; standalone static HTML mock delivered at `/Users/yurui/Desktop/html-communication/paper-writing-workbench/index.html` and awaiting user review/approval before Phase 3B.
 - Recovery: Additive Prisma tables (no destructive alterations to existing tables), isolated `/paper-writing/**` Fastify plugin, and out-of-repo HTML mock; roll back cleanly without touching existing `M-001` data.
 
-### Phase 3B — Desktop Paper Writing & Multi-Round Review Workbench UI (provisional, gated on HTML mock approval)
-- Outcome: Production React/TypeScript Paper Writing & Multi-Round Review Workbench integrated into `apps/desktop/src/renderer/` matching the user-approved Phase 3A HTML mock verbatim, verified on a shipping-configuration desktop build.
-- Approach: Extend `apps/desktop/src/renderer/App.tsx` (`PaperWorkspaceRetainedTool`), `PaperWorkspaceShell.tsx`, `ExperimentAndWritingCards.tsx`, and `paper-workspace-api.ts`; build `apps/desktop/src/renderer/paper-writing/PaperWritingToolView.tsx` using exclusively existing `ui/styles/ui.css` (`tokens.css`, `contract.css`, `paper-workspace.css`, additive `.pw-writing-*` selectors if needed — zero inline styles, zero raw hex colors); verify UI mock conformance and end-to-end shipping-config user-path walk.
+### Phase 3B — Desktop Paper Writing & Multi-Round Review Workbench UI
+- Outcome: Production React/TypeScript Paper Writing & Multi-Round Review Workbench integrated into `apps/desktop/src/renderer/` matching the user-approved de-noised v2 HTML mock verbatim, verified on a shipping-configuration Electron desktop build.
+- Approach: Allowlist `/paper-writing/` in Electron main `desktop:governance-request` IPC (`apps/desktop/src/main/main.ts`) and read-only GET patterns in `packages/shared/src/research-lifecycle/loopback-authority.mjs`; add typed desktop API client (`paper-writing-api.ts`) and researcher-facing zero-noise display formatters (`paper-writing-formatters.ts`); mount calm `PaperWritingEntryCard` inside `PaperWorkspaceShell.tsx` plus sidebar jump link; implement calm 2-column `PaperWritingToolView.tsx` (State 2 workbench + State 3 human decision view + upstream sync / local import intake) strictly styled via existing `--pw-*` tokens in `ui/styles/paper-workspace.css` (zero inline styles, zero raw hex colors).
 - Planned changes:
-  1. Add typed HTTP client methods for `/paper-writing/**` in `apps/desktop/src/renderer/paper-workspace/paper-workspace-api.ts` (or sibling `paper-writing-api.ts`).
-  2. Implement `PaperWritingToolView` + inline Paper Workspace launch/summary card matching the approved standalone HTML mock.
-  3. Run UI style/token audit (`current-state-alignment.md`), desktop typecheck, mock conformance verification, and shipping-config E2E walk.
-- Affected boundaries / entry points: `apps/desktop/src/renderer/App.tsx`, `apps/desktop/src/renderer/paper-workspace/`, `apps/desktop/src/renderer/paper-writing/`, `ui/styles/paper-workspace.css`.
-- Dependencies: Phase 3A closure AND explicit user approval of the standalone HTML mock.
-- Exit criteria: Desktop UI matches the approved HTML mock (`phase3-desktop-ui-mock-conformance`), passes `pnpm typecheck` / `pnpm lint` / zero inline styles & raw hex audit, and completes the shipping-config E2E walk (`phase3-desktop-workbench-e2e`).
-- Verification: `phase3-desktop-ui-mock-conformance`, `phase3-desktop-workbench-e2e`.
-- Recovery: Isolated `paper-writing/` renderer directory and additive route button in `App.tsx`; revert cleanly with zero impact on existing Paper Workspace flows.
+  1. Allowlist `/paper-writing/` in `apps/desktop/src/main/main.ts` and read-only GET patterns in `packages/shared/src/research-lifecycle/loopback-authority.mjs`.
+  2. Implement `apps/desktop/src/renderer/paper-writing/{paper-writing-api.ts,paper-writing-formatters.ts,paper-writing-formatters.unit.test.ts,PaperWritingEntryCard.tsx,PaperWritingToolView.tsx}` and wire into `App.tsx`, `PaperWorkspaceShell.tsx`, `PaperWorkspaceSidebar.tsx`, and `ui/styles/paper-workspace.css`.
+  3. Run UI style/token/noise audit (`current-state-alignment.md`), desktop typecheck, governance lint, and real shipping-configuration Electron E2E walk with screenshot verification.
+- Affected boundaries / entry points: `apps/desktop/src/main/main.ts`, `packages/shared/src/research-lifecycle/loopback-authority.mjs`, `apps/desktop/src/renderer/App.tsx`, `apps/desktop/src/renderer/paper-workspace/`, `apps/desktop/src/renderer/paper-writing/`, `ui/styles/paper-workspace.css`.
+- Dependencies: Phase 3A closure AND explicit user approval of the de-noised v2 standalone HTML mock (approved 2026-12-12).
+- Exit criteria: Desktop UI matches the approved HTML mock (`phase3-desktop-ui-mock-conformance`), passes `pnpm typecheck` / `pnpm lint` / zero inline styles & raw hex audit, and completes the shipping-config Electron E2E walk (`phase3-desktop-workbench-e2e`).
+- Verification: `phase3-desktop-ui-mock-conformance` (passed), `phase3-desktop-workbench-e2e` (passed). **Phase 3B closed (2026-12-12)**.
+- Recovery: Isolated `paper-writing/` renderer directory and additive route/entry hooks; revert cleanly with zero impact on existing Paper Workspace flows.
 
 ### Phase 4 — Full-Lifecycle Dogfooding Validation on Paper 2 (provisional)
 - Outcome: End-to-end operational validation by running Paper 2 cleanly from `topic-selection` through `paper-implementation` into `paper-writing` and multi-round heterogeneous review, feeding real-flow findings back to harden the module.
@@ -164,11 +164,11 @@
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: through phase 3a
-- [x] Decisions: user confirmed both Phase 3 top-level decisions (full-surface `PaperWritingToolView` + inline Paper Workspace launch card, and 5 normalized Prisma models with disk-backed PDF/PNG artifacts, 2026-12-11).
-- [x] Design: Phase 1–2 settled design and Phase 3A/3B Prisma schema, HTTP API, and desktop Paper Workspace integration boundaries are recorded in `02-architecture.md`.
-- [x] Route: Phases 1–3A are closed; Phase 3B (desktop workbench UI) remains `(provisional)` pending user approval of the Phase 3A standalone HTML mock and authorization `through phase 3b`; Phase 4 remains `(provisional)`.
-- [x] Verification: Phase 3A/3B/4 verification items (including Prisma shadow-DB drift, `db:context:check`, API integration, HTML mock conformance, and shipping-config E2E walk) and deployment changes (Prisma migration) are scheduled in `verification.md`.
+- Authorized boundary: through phase 3b
+- [x] Decisions: user confirmed all Phase 1–3 decisions and approved the de-noised v2 standalone HTML mock for Phase 3B (2026-12-12).
+- [x] Design: Phase 1–3 settled design (CLI core, upstream knowledge compiler, Prisma persistence, HTTP API, Electron IPC allowlist, and calm 2-column desktop workbench) is recorded in `02-architecture.md`.
+- [x] Route: Phases 1, 2, 3A, and 3B are closed; Phase 4 (Paper 2 full-lifecycle dogfooding) remains `(provisional)` pending user kickoff.
+- [x] Verification: All Phase 1–3 verification items have passed; remaining Phase 4 verification items (`phase4-paper2-full-lifecycle-dogfood`, `phase4-live-multi-family-authenticated-smoke`) are scheduled in `verification.md`.
 
 ## Risks and recovery
 

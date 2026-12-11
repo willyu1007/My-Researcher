@@ -10,6 +10,8 @@ import {
 import { detectMacDesktopFromNavigator } from './literature/shared/normalizers';
 import { AdvancedLiteratureToolView } from './literature/AdvancedLiteratureToolView';
 import { ExperimentFoundationToolView } from './modules/experiment-foundation/ExperimentFoundationToolView';
+import type { PaperWritingLaunchContext } from './paper-writing/PaperWritingEntryCard';
+import { PaperWritingToolView } from './paper-writing/PaperWritingToolView';
 import {
   PaperWorkspaceShell,
   type PaperWorkspaceDraftStore,
@@ -19,7 +21,10 @@ type AppProps = {
   initialThemeMode: ThemeMode;
 };
 
-export type PaperWorkspaceRetainedTool = 'experiment_foundation' | 'literature_advanced';
+export type PaperWorkspaceRetainedTool =
+  | 'experiment_foundation'
+  | 'literature_advanced'
+  | 'paper_writing';
 
 function isDesktopShellRuntime(): boolean {
   return typeof window !== 'undefined' && Boolean(window.desktopApi);
@@ -34,6 +39,8 @@ function isDesktopShellRuntime(): boolean {
 export function App({ initialThemeMode }: AppProps) {
   const desktopShellAvailable = isDesktopShellRuntime();
   const [activeTool, setActiveTool] = useState<PaperWorkspaceRetainedTool | null>(null);
+  const [paperWritingLaunchContext, setPaperWritingLaunchContext] =
+    useState<PaperWritingLaunchContext | null>(null);
   const [paperWorkspaceDraftStore, setPaperWorkspaceDraftStore] =
     useState<PaperWorkspaceDraftStore>({
       composerDrafts: {},
@@ -114,6 +121,24 @@ export function App({ initialThemeMode }: AppProps) {
     );
   }
 
+  if (activeTool === 'paper_writing') {
+    return (
+      <PaperWritingToolView
+        platform={desktopPlatform}
+        launchContext={paperWritingLaunchContext}
+        readOnlyBrowserMode={!desktopShellAvailable}
+        onBack={() => setActiveTool(null)}
+        onReturnToExperiment={() => {
+          if (desktopShellAvailable) {
+            setActiveTool('experiment_foundation');
+          } else {
+            setActiveTool(null);
+          }
+        }}
+      />
+    );
+  }
+
   return (
     <PaperWorkspaceShell
       platform={desktopPlatform}
@@ -121,7 +146,12 @@ export function App({ initialThemeMode }: AppProps) {
       onChangeThemeMode={setThemeMode}
       draftStore={paperWorkspaceDraftStore}
       onDraftStoreChange={setPaperWorkspaceDraftStore}
-      onOpenTool={(tool) => {
+      onOpenTool={(tool, context) => {
+        if (tool === 'paper_writing') {
+          setPaperWritingLaunchContext(context ?? null);
+          setActiveTool('paper_writing');
+          return;
+        }
         if (!desktopShellAvailable) return;
         setActiveTool(tool);
       }}

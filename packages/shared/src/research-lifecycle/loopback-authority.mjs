@@ -336,6 +336,11 @@ export const BROWSER_FALLBACK_READONLY_GET_PATTERNS = Object.freeze([
   /^\/paper-projects\/[^/]+\/resource-metrics$/,
   /^\/paper-projects\/[^/]+\/artifact-bundle$/,
   /^\/paper-projects\/[^/]+\/literature$/,
+  /^\/paper-writing\/projects$/,
+  /^\/paper-writing\/projects\/[^/]+$/,
+  /^\/paper-writing\/projects\/[^/]+\/knowledge$/,
+  /^\/paper-writing\/projects\/[^/]+\/rounds$/,
+  /^\/paper-writing\/projects\/[^/]+\/escalation$/,
 ]);
 
 export function isAuditedBrowserReadonlyGetPath(pathname) {
