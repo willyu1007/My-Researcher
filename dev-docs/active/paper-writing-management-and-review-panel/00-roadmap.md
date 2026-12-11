@@ -31,13 +31,15 @@
 | Project Hub Feature placement | Map to existing `F-001` vs create new Feature `Paper Writing & Multi-Round Review Panel` | Created dedicated Feature `F-004 Paper Writing & Multi-Round Review Panel` and mapped `T-160` to `F-004` | decided | Researcher | User confirmation 2026-12-11 | `T-160` tracked under `F-004` in `.ai/project/registry.json` |
 | Cross-model CLI runner lineup | A: 3-family local CLI (`codex 0.174.0` + `claude 2.1.289` + `gemini 0.70.0`, all verified installed locally) with explicit role-to-family mapping and clean 2-family degradation on quota; B: Codex CLI + Provider API adapters for non-Codex families | **Option A**: native 3-family CLI adapters (`Codex`, `Claude Code` `--print --restricted --json-schema`, `Gemini` `-p -o json --approval-mode plan`) + `Mocked` adapter for fast deterministic CI tests | decided | Researcher | User confirmation 2026-12-11 | Fixes `HeterogeneousRunnerAdapter` interface, per-CLI sandbox isolation flags, and role-to-family defaults |
 | Shared debate-semantics extraction boundary | A: Add pure, zero-dependency shared debate/disposition/convergence primitives in `packages/shared/src/research-lifecycle/` for `paper-writing` without touching existing `M-001` runtime services in Phase 1; B: Refactor existing `paper-implementation` & `topic-selection` debate services simultaneously in Phase 1 | **Option A**: extract canonical pure disposition/convergence primitives into `packages/shared` for immediate use by `paper-writing` while keeping `M-001` services untouched (zero regression blast radius); optional `M-001` consolidation deferred | decided | Researcher | User confirmation 2026-12-11 | Delivers full semantic sharing with `paper-implementation-trace-debate-semantics.ts` & `T-150` while protecting existing `M-001` test suites |
+| Phase 2 upstream compiler intake mode | A: Consume narrow read-only repository interfaces (`Pick<..., ...>`) directly in backend services AND accept a schema-validated `UpstreamKnowledgeRawSnapshot` JSON via CLI (`compile-upstream --snapshot`), keeping Phase 2 Postgres-independent yet zero-rewrite-ready for Phase 3; B: Wire Prisma DB connections directly into CLI scripts in Phase 2 | **Option A**: repository-interface compiler + offline snapshot CLI intake (zero premature Prisma coupling in Phase 2) | decided | Researcher | User confirmation 2026-12-11 | Enables full upstream projection tests with in-memory/fixture repositories now and seamless Prisma injection in Phase 3 |
+| Phase 2 on-demand knowledge retrieval surface | A: Persist read-only `knowledge-bundle.json` + compiled `.bib` in workspace artifacts, inject a concise claim-ceiling/risk/numeric digest into prompts, and provide a deterministic read-only `query-knowledge` CLI/service tool (deferring live backend MCP server hosting to Phase 3); B: Launch a standalone MCP server process in Phase 2 | **Option A**: compiled read-only bundle + prompt digest + deterministic `query-knowledge` service/CLI in Phase 2; live backend MCP exposure in Phase 3 | decided | Researcher | User confirmation 2026-12-11 | Keeps Phase 2 self-contained, auditable, and read-only across all CLI runners (`codex`, `claude`, `gemini`) |
 
 ### Assumptions
 
 | Assumption | Risk if wrong | Validation |
 |---|---|---|
-| Local `codex` (`~/.codex-my-researcher`), `claude` (`~/.claude`), and `gemini` (`~/.gemini`) installations have active authenticated sessions for live smoke checks | Live 3-family smoke test degrades to 2-family or mocked mode until re-authenticated | Run non-destructive live preflight check for each CLI family during Phase 1 verification (`phase1-heterogeneous-panel-convergence`) |
-| Existing `topic-selection`, `literature-processing`, and `paper-implementation` repositories expose sufficient read surfaces to compile rich upstream writing context without breaking historical immutability | Upstream knowledge reuse falls back to sparse numeric summaries only | Audit repository read surfaces during Phase 2 design |
+| Local `codex` (`~/.codex-my-researcher`), `claude` (`~/.claude`), and `gemini` (`~/.gemini`) installations have active authenticated sessions for live smoke checks | Live 3-family smoke test degrades to single-family or mocked mode until remaining families are re-authenticated | Verified 2026-12-11: `codex 0.174.0` (`gpt-6.2-sol`) is authenticated and passed live review+triage convergence; `gemini` and `claude` auth deferred by user (`phase4-live-multi-family-authenticated-smoke`) |
+| Existing `topic-selection`, `literature-processing`, and `paper-implementation` repositories expose sufficient read surfaces to compile rich upstream writing context without breaking historical immutability | Upstream knowledge reuse falls back to sparse numeric summaries only | Verified 2026-12-11: `PaperWorkspaceRecord` anchors `title_card_id`, `literature_topic_id`, `paper_project_id`, and `implementation_project_id`, and all 4 upstream repository families expose typed read-only list/find surfaces |
 
 ## Task relationships
 
@@ -71,21 +73,32 @@
   - `pnpm typecheck` and `pnpm lint` pass cleanly with zero regressions in existing `packages/shared` and `apps/backend` tests.
   - All Phase 1 unit and integration suites pass (`phase1-shared-debate-contracts`, `phase1-heterogeneous-panel-convergence`, `phase1-latex-blind-repro-gates`).
   - A live end-to-end CLI dry run on a real CS English LaTeX fixture (e.g., Paper 1 SIGIR snapshot copy in scratch) produces valid trace artifacts, deterministic gate reports, structured 3-family review packets, 1-to-1 dispositions, and clean convergence/escalation state.
-- Verification: `phase1-shared-debate-contracts` (passed), `phase1-latex-blind-repro-gates` (passed), `phase1-heterogeneous-panel-convergence` (deterministic/mocked & live CLI flag/trace passed), `phase1-live-authenticated-cli-smoke` (pending local CLI OAuth/auth refresh).
+- Verification: `phase1-shared-debate-contracts` (passed), `phase1-latex-blind-repro-gates` (passed), `phase1-heterogeneous-panel-convergence` (passed: deterministic/mocked 3-family convergence + quota fallback + live 3-family CLI flag/trace verification + live authenticated Codex CLI review+triage convergence). **Phase 1 closed (`af33a976` + live Codex verification 2026-12-11)**; remaining >=2-family authenticated live smoke moved to `phase4-live-multi-family-authenticated-smoke` per user deferral of Gemini/Claude OAuth login.
 - Recovery: Purely additive modules (`packages/shared/src/research-lifecycle/paper-writing*`, `apps/backend/src/services/paper-writing/`, `scripts/paper-writing-cli.mjs`); revert cleanly with zero migration or existing-module impact.
 
-### Phase 2 — Upstream Knowledge Compiler & External Import Bridge (provisional)
-- Outcome: First-class compilation of accumulated upstream `My-Researcher` knowledge (`literature-processing` BibTeX/chunks/claims, `topic-selection` evidence maps/debate risks, `paper-implementation` motive boards/negative results/sealed observations/claim trace packs) into structured `WritingProjectContext` packets, alongside a unified external local-directory import adapter.
-- Approach: Design read-only upstream context compilers that project verified upstream records with stable provenance refs into the Phase 1 Claim-to-Evidence Ledger and retrieval-native reviewer tool surface, so both writers and reviewers can inspect original literature chunks, rejected alternatives, and sealed experiment artifacts without manual copy-paste.
+### Phase 2 — Upstream Knowledge Compiler & External Import Bridge
+- Outcome: First-class, hash-verified compilation of accumulated upstream `My-Researcher` research knowledge (`literature-processing`, `topic-selection`, `experiment-foundation`, and `paper-implementation` / `ScientificWritingDelivery`) into structured `WritingProjectContext` + `CompiledWritingKnowledgeBundle` packets—with full schema parity for external local-directory imports and a deterministic on-demand read-only knowledge query surface wired into the writing/review prompts.
+- Approach: Build pure Phase 2 knowledge/query contracts in `packages/shared/src/research-lifecycle/paper-writing-knowledge-contracts.ts`; implement a strictly read-only `UpstreamKnowledgeCompilerService` consuming narrow repository interfaces (`Pick<..., ...>`) or offline JSON snapshots without touching upstream repositories; implement `LocalDirectoryImportAdapter` projecting external CS LaTeX folders (`.tex`, `.bib`, optional proof note & JSON supplement artifacts) into the exact same contracts; wire bundle persistence, prompt digests (claim ceilings, forbidden overclaims, sealed numeric rows, negative results, known debate risks), and `query-knowledge` / `compile-upstream` / `import-local` CLI subcommands.
 - Planned changes:
-  1. Audit read-only repository surfaces across `literature-processing`, `topic-selection`, `experiment-foundation`, and `paper-implementation`.
-  2. Implement Upstream Knowledge Compiler and parity-checked External Local Import Adapter targeting `WritingProjectContext`.
-  3. Connect writing/review tool surface to query managed literature and upstream audit artifacts on demand.
-- Affected boundaries / entry points: Read-only consumers of existing backend repositories, writing context compiler, tool surface.
-- Dependencies: Phase 1 closure.
-- Exit criteria: Both a `My-Researcher` full-lifecycle dossier and an imported local directory compile into valid `WritingProjectContext` packets with intact provenance refs and zero silent numeric drift.
+  1. **Shared knowledge bundle & query contracts** (`packages/shared/src/research-lifecycle/paper-writing-knowledge-contracts.ts` + schema tests):
+     - AJV-validated `CompiledWritingKnowledgeBundle` (`literature_catalog[]`, `compiled_bibtex`, `motivation_and_problem[]`, `prior_risks_and_conflicts[]`, `admitted_claims[]`, `rejected_or_forbidden_overclaims[]`, `sealed_numeric_rows[]`, `negative_results_and_limitations[]`, `upstream_anchors`, `bundle_hash`), `UpstreamKnowledgeRawSnapshot`, and `KnowledgeQueryRequest`/`KnowledgeQueryResult`.
+  2. **Read-only Upstream Knowledge Compiler** (`apps/backend/src/services/paper-writing/upstream-knowledge-compiler.ts` + unit/integration tests):
+     - Reads via narrow `Pick<..., ...>` interfaces from `PaperWorkspaceRepository`, `LiteratureRepository`, `TopicSelectionEvidenceMapRepository`, `TopicSelectionV1bTopicPackageRepository`, `TopicSelectionRecheckRiskMemoryRepository`, `PaperImplementationMotiveRepository`, `PaperImplementationResultClaimDossierRepository`, and `PaperImplementationAuditCheckpointRepository` (or from `UpstreamKnowledgeRawSnapshot`).
+     - Projects admitted `ClaimCandidate`s + sealed `ScientificWritingDelivery` numeric rows into `WritingProjectContext.claim_evidence_ledger[]` with verbatim values and pinned `dossier_hash` / `ScientificWritingDelivery.content_hash`, failing closed on blocked dossiers or hash drift; generates grounded `compiled-references.bib`.
+  3. **External Local-Directory Import Parity Adapter** (`apps/backend/src/services/paper-writing/local-directory-import-adapter.ts` + unit tests):
+     - Scans a local CS LaTeX workspace (`.tex`, `.bib`, optional `proof_note_tex`, optional `supplement_root` JSON artifacts / optional `claim-ledger.json`), extracts BibTeX entries, LaTeX section/theorem/table anchors, and SHA-256 artifact digests, and produces schema-identical `WritingProjectContext` + `CompiledWritingKnowledgeBundle` (`source_mode: 'local_import'`).
+  4. **On-Demand Knowledge Query Service & Review Panel Prompt Integration** (`apps/backend/src/services/paper-writing/knowledge-query-service.ts`, additive updates to `workspace-repository.ts` and `multi-round-review-panel-service.ts`):
+     - Adds `saveKnowledgeBundle` / `loadKnowledgeBundle` to `PaperWritingWorkspaceRepository`; provides deterministic filtered lookup (`queryKnowledgeBundle`); enriches panelist/triage/writer prompts with a bounded Upstream Knowledge & Claim-Ceiling Digest (forbidden overclaims, sealed numbers, negative results, known debate risks, grounded BibTeX keys).
+  5. **CLI Subcommands** (`scripts/paper-writing-cli.mjs`):
+     - Adds `compile-upstream`, `import-local`, and `query-knowledge` commands and verifies real-manuscript import + mocked multi-round review parity on a Paper 1 SIGIR scratch copy.
+- Affected boundaries / entry points: `packages/shared/src/research-lifecycle/`, `apps/backend/src/services/paper-writing/`, `scripts/paper-writing-cli.mjs`. Zero writes to existing upstream `literature-processing`, `topic-selection`, `experiment-foundation`, or `paper-implementation` repositories or runtime services.
+- Dependencies: Phase 1 closed; user confirmation of the 2 Phase 2 decisions + authorization `through phase 2`.
+- Exit criteria:
+  - `pnpm typecheck`, `pnpm lint`, `packages/shared` tests, and `paper-writing` + `M-001` non-regression tests pass cleanly.
+  - Full-lifecycle upstream repository fixture compiles into a schema-valid `WritingProjectContext` + `CompiledWritingKnowledgeBundle` + grounded `.bib` with intact provenance hashes, preserved negative results / forbidden overclaims, fail-closed hash-drift rejection, and zero silent numeric drift (`phase2-upstream-knowledge-projection`).
+  - External local CS LaTeX directory (including real Paper 1 SIGIR scratch copy) compiles via `import-local` into identical contracts accepted seamlessly by `query-knowledge`, `gates`, and `review` (`phase2-local-import-parity`).
 - Verification: `phase2-upstream-knowledge-projection`, `phase2-local-import-parity`.
-- Recovery: Read-only projections leave upstream repositories untouched; revert compiler additions without data migration impact.
+- Recovery: Purely additive modules under `packages/shared` and `apps/backend/src/services/paper-writing/`; read-only projections leave upstream repositories untouched and revert cleanly with zero migration impact.
 
 ### Phase 3 — Formal Backend Persistence & Desktop Paper Writing Workbench (provisional)
 - Outcome: Formal `My-Researcher` module integration (Prisma persistence + repository interfaces + HTTP API + approved HTML-mock-backed desktop Paper Writing & Multi-Round Review Workbench UI) exposing manuscript versions, claim-evidence ledger, multi-round review panel traces, escalation checkpoints, and final submission package export.
@@ -109,17 +122,17 @@
 - Affected boundaries / entry points: Full lifecycle handoff (`topic-selection` -> `paper-implementation` -> `paper-writing`).
 - Dependencies: Phase 3 closure (or Phase 2 closure if Paper 2 starts early on the CLI core before UI finishes).
 - Exit criteria: Paper 2 completes at least one full multi-round writing-and-review cycle using genuine upstream `My-Researcher` knowledge with verified provenance and zero blind-review leaks.
-- Verification: `phase4-paper2-full-lifecycle-dogfood`.
+- Verification: `phase4-paper2-full-lifecycle-dogfood`, `phase4-live-multi-family-authenticated-smoke`.
 - Recovery: Paper 2 manuscript files remain versioned independently so module adjustments never endanger paper content.
 
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: through phase 1
-- [x] Decisions: user confirmed all Phase 1 top-level decisions including the 3-family native CLI runner lineup and zero-blast-radius shared debate-primitive extraction (2026-12-11).
-- [x] Design: Phase 1 settled architecture, repository seams, CLI sandbox rules, and module boundaries are recorded in `02-architecture.md`.
-- [x] Route: Phase 1 is concrete and executable with exit, verification, and recovery criteria; Phases 2–4 are marked `(provisional)`.
-- [x] Verification: Phase 1–4 verification items (including regression checks and live CLI preflight) are scheduled in `verification.md`.
+- Authorized boundary: through phase 2
+- [x] Decisions: user confirmed both Phase 2 top-level decisions (narrow repo-interface + offline snapshot intake, and compiled read-only bundle + `query-knowledge` retrieval surface, 2026-12-11).
+- [x] Design: Phase 1 settled design and Phase 2 upstream knowledge compiler / local import bridge contracts are recorded in `02-architecture.md`.
+- [x] Route: Phase 1 is closed; Phase 2 is concrete and executable with exit, verification, and recovery criteria; Phases 3–4 remain `(provisional)`.
+- [x] Verification: Phase 2–4 verification items (including `phase2-upstream-knowledge-projection`, `phase2-local-import-parity`, and deferred `phase4-live-multi-family-authenticated-smoke`) are scheduled in `verification.md`.
 
 ## Risks and recovery
 

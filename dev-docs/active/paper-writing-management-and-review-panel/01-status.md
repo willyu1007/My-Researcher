@@ -5,8 +5,8 @@ Build a formal CS top-conference English LaTeX paper writing management and cros
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 1 — Execution Core, Shared Debate Semantics & Heterogeneous Review Panel (implementation & deterministic/mocked verification complete; 1 live-auth smoke check remaining to close Phase 1)
-- Next step: Refresh local CLI authentication for at least 2 of `{codex (~/.codex-my-researcher), claude (~/.claude), gemini (~/.gemini)}` and run `phase1-live-authenticated-cli-smoke` to close Phase 1; then plan and authorize Phase 2 (Upstream Knowledge Compiler & External Import Bridge).
+- Current phase: Phase 2 — Upstream Knowledge Compiler & External Import Bridge (authorized through phase 2; Phase 1 closed)
+- Next step: Implement Phase 2 shared knowledge bundle/query contracts, read-only `UpstreamKnowledgeCompilerService`, `LocalDirectoryImportAdapter`, `KnowledgeQueryService`, review-panel prompt grounding, and CLI subcommands (`compile-upstream`, `import-local`, `query-knowledge`).
 - Blocker: none
 
 ## Done when
