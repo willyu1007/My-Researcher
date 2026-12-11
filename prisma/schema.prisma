@@ -7904,6 +7904,7 @@ model PaperWorkspace {
   commandLedgers              PaperWorkspaceCommandLedger[]
   pendingProposals            PaperWorkspacePendingProposal[]
   fileDiffSnapshots           PaperWorkspaceFileDiffSnapshot[]
+  writingProjects             PaperWritingProject[]
 
   @@index([titleCardId], map: "pw_title_card_idx")
   @@index([literatureTopicId], map: "pw_lit_topic_idx")
@@ -8122,4 +8123,97 @@ model PaperImplementationAuditCheckpointRecord {
   @@index([implementationProjectId, checkpointKind, appendSequence(sort: Desc)], map: "pi_audit_cp_project_kind_idx")
   @@index([implementationProjectId, preparationId, appendSequence(sort: Desc)], map: "pi_audit_cp_prep_idx")
   @@index([implementationProjectId, writingEntryPacketId, appendSequence(sort: Desc)], map: "pi_audit_cp_writing_idx")
+}
+
+// T-160 Phase 3A: CS top-conference English LaTeX Paper Writing & Multi-Round Review Panel persistence.
+model PaperWritingProject {
+  projectId               String                       @id(map: "pwp_pkey")
+  paperWorkspaceId        String?
+  title                   String
+  sourceMode              String
+  venueId                 String
+  venueProfileJson        Json
+  workspaceRoot           String
+  manuscriptEntryTex      String
+  proofNoteTex            String?
+  supplementRoot          String?
+  claimEvidenceLedgerJson Json                         @default("[]")
+  forbiddenIdentityTerms  Json                         @default("[]")
+  reproCommand            String?
+  reproTimeoutMs          Int                          @default(120000)
+  maxRounds               Int                          @default(4)
+  contextJson             Json
+  createdAt               DateTime                     @db.Timestamptz(6)
+  updatedAt               DateTime                     @db.Timestamptz(6)
+  paperWorkspace          PaperWorkspace?              @relation(fields: [paperWorkspaceId], references: [id], onDelete: SetNull, map: "pwp_workspace_fkey")
+  knowledgeBundle         PaperWritingKnowledgeBundle?
+  reviewRounds            PaperWritingReviewRound[]
+  traceArtifacts          PaperWritingTraceArtifact[]
+  escalation              PaperWritingEscalation?
+
+  @@index([paperWorkspaceId], map: "pwp_workspace_idx")
+  @@index([venueId, updatedAt(sort: Desc)], map: "pwp_venue_updated_idx")
+}
+
+model PaperWritingKnowledgeBundle {
+  projectId      String              @id(map: "pwkb_pkey")
+  sourceMode     String
+  bundleHash     String
+  claimCeiling   String?
+  compiledBibtex String              @default("")
+  bundleJson     Json
+  compiledAt     DateTime            @db.Timestamptz(6)
+  updatedAt      DateTime            @db.Timestamptz(6)
+  project        PaperWritingProject @relation(fields: [projectId], references: [projectId], onDelete: Cascade, map: "pwkb_project_fkey")
+
+  @@index([bundleHash], map: "pwkb_bundle_hash_idx")
+}
+
+model PaperWritingReviewRound {
+  id                 String              @id(map: "pwrr_pkey")
+  projectId          String
+  roundIndex         Int
+  decision           String
+  openP0P1Count      Int                 @default(0)
+  allGatesPassed     Boolean             @default(false)
+  deltaBaseHash      String
+  loopTranscriptHash String
+  ledgerSnapshotJson Json?
+  roundRecordJson    Json
+  startedAt          DateTime            @db.Timestamptz(6)
+  completedAt        DateTime            @db.Timestamptz(6)
+  project            PaperWritingProject @relation(fields: [projectId], references: [projectId], onDelete: Cascade, map: "pwrr_project_fkey")
+
+  @@unique([projectId, roundIndex], map: "pwrr_project_round_key")
+  @@index([projectId, completedAt(sort: Desc)], map: "pwrr_project_completed_idx")
+}
+
+model PaperWritingTraceArtifact {
+  id           String              @id(map: "pwta_pkey")
+  projectId    String
+  roundIndex   Int
+  artifactName String
+  runnerFamily String?
+  status       String?
+  payloadJson  Json
+  createdAt    DateTime            @db.Timestamptz(6)
+  project      PaperWritingProject @relation(fields: [projectId], references: [projectId], onDelete: Cascade, map: "pwta_project_fkey")
+
+  @@unique([projectId, roundIndex, artifactName], map: "pwta_project_round_name_key")
+  @@index([projectId, roundIndex], map: "pwta_project_round_idx")
+}
+
+model PaperWritingEscalation {
+  projectId        String              @id(map: "pwe_pkey")
+  escalatedAtRound Int
+  reason           String
+  packetJson       Json
+  escalatedAt      DateTime            @db.Timestamptz(6)
+  resolvedAt       DateTime?           @db.Timestamptz(6)
+  resolutionAction String?
+  resolutionNote   String?
+  updatedAt        DateTime            @db.Timestamptz(6)
+  project          PaperWritingProject @relation(fields: [projectId], references: [projectId], onDelete: Cascade, map: "pwe_project_fkey")
+
+  @@index([resolvedAt], map: "pwe_resolved_at_idx")
 }

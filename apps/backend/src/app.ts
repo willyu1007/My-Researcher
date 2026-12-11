@@ -23,15 +23,25 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PaperWorkspaceController } from './controllers/paper-workspace-controller.js';
+import { PaperWritingController } from './controllers/paper-writing-controller.js';
 import { InMemoryPaperWorkspaceRepository } from './repositories/in-memory-paper-workspace-repository.js';
 import type { PaperWorkspaceRepository } from './repositories/paper-workspace-repository.js';
 import { PrismaPaperWorkspaceRepository } from './repositories/prisma/prisma-paper-workspace-repository.js';
+import { PrismaPaperWritingWorkspaceRepository } from './repositories/prisma/prisma-paper-writing-workspace-repository.js';
 import {
   InMemoryWriterLeaseManager,
   PostgresWriterLeaseManager,
   type WriterLeaseManager,
 } from './repositories/prisma/writer-lease.js';
 import { registerPaperWorkspaceRoutes } from './routes/paper-workspace-routes.js';
+import { registerPaperWritingRoutes } from './routes/paper-writing-routes.js';
+import {
+  FilePaperWritingWorkspaceRepository,
+  UpstreamKnowledgeCompilerService,
+  type DeterministicGateRunner,
+  type HeterogeneousRunnerRegistry,
+  type PaperWritingWorkspaceRepository,
+} from './services/paper-writing/index.js';
 import {
   createLoopbackSecurityGuardHook,
   DesktopPrivilegedAuthManager,
@@ -576,6 +586,10 @@ export type BuildAppOptions = {
   literatureRepository?: LiteratureRepository;
   paperWorkspaceRepository?: PaperWorkspaceRepository;
   paperWorkspaceOperatorAdapter?: OperatorProviderAdapter;
+  paperWritingWorkspaceRepository?: PaperWritingWorkspaceRepository;
+  paperWritingArtifactRoot?: string;
+  paperWritingRunnerRegistry?: HeterogeneousRunnerRegistry;
+  paperWritingGateRunner?: DeterministicGateRunner;
   onBeforeWorkspaceWritePublish?: (ctx: {
     commandId: string;
     targetPath: string;
@@ -3983,6 +3997,36 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     privilegedAuth,
   );
 
+  const paperWritingArtifactRoot = path.resolve(
+    options.paperWritingArtifactRoot
+      ?? path.join(
+        options.runtimeDir ?? process.env.PAPER_ENGINEER_LOCAL_DATA_ROOT ?? resolveRuntimeDir(),
+        'paper-writing-artifacts',
+      ),
+  );
+  const paperWritingWorkspaceRepository: PaperWritingWorkspaceRepository =
+    options.paperWritingWorkspaceRepository
+    ?? (storeConfig.paperWorkspaceStrategy === 'prisma'
+      ? new PrismaPaperWritingWorkspaceRepository(getPrismaClient(), paperWritingArtifactRoot)
+      : new FilePaperWritingWorkspaceRepository(paperWritingArtifactRoot));
+  const paperWritingUpstreamCompiler = new UpstreamKnowledgeCompilerService({
+    paperWorkspace: paperWorkspaceRepository,
+    literature: literatureRepository,
+    topicEvidenceMap: topicSelectionEvidenceMapRepository,
+    topicPackage: topicSelectionV1bTopicPackageRepository,
+    topicRiskMemory: topicSelectionRecheckRiskMemoryRepository,
+    motive: paperImplementationMotiveRepository,
+    dossier: paperImplementationResultClaimDossierRepository,
+    auditCheckpoint: paperImplementationAuditCheckpointRepository,
+  });
+  const paperWritingController = new PaperWritingController({
+    repository: paperWritingWorkspaceRepository,
+    upstreamCompiler: paperWritingUpstreamCompiler,
+    artifactRoot: paperWritingArtifactRoot,
+    runnerRegistry: options.paperWritingRunnerRegistry,
+    gateRunner: options.paperWritingGateRunner,
+  });
+
   app.addHook('onRequest', async (request, reply) => {
     if (
       writerLeaseManager.signal.aborted
@@ -4240,6 +4284,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     await registerTopicSettingsRoutes(instance, topicSettingsController);
     await registerAutoPullRoutes(instance, autoPullController);
     await registerPaperWorkspaceRoutes(instance, paperWorkspaceController);
+    await registerPaperWritingRoutes(instance, paperWritingController);
   });
 
   backendAppControls.set(app, {

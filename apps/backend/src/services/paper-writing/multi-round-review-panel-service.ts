@@ -171,6 +171,7 @@ export function buildPanelistPrompt(
 
   return [
     `You are acting as the "${role}" on a heterogeneous CS conference review panel.`,
+    `Paper title: ${ctx.project.title}`,
     `Target venue: ${ctx.project.venue_profile.display_name} (${ctx.project.venue_profile.venue_id}), strict body page limit: ${ctx.project.venue_profile.body_page_limit}, double_blind=${ctx.project.venue_profile.double_blind}.`,
     `Your charter: ${ROLE_CHARTERS[role]}`,
     '',

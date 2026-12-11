@@ -53,10 +53,26 @@ async function readJsonIfExists<T>(filePath: string): Promise<T | null> {
   }
 }
 
+export interface PaperWritingEscalationState {
+  packet: HumanEscalationPacket;
+  resolved_at: string | null;
+  resolution_action: string | null;
+  resolution_note: string | null;
+}
+
+export interface ResolvePaperWritingEscalationInput {
+  resolution_action: string;
+  resolution_note: string;
+  resolved_at?: string;
+}
+
 export interface PaperWritingWorkspaceRepository {
-  createProject(context: WritingProjectContext): Promise<WritingProjectContext>;
+  createProject(
+    context: WritingProjectContext,
+    options?: { paperWorkspaceId?: string | null },
+  ): Promise<WritingProjectContext>;
   loadProject(projectId: string): Promise<WritingProjectContext | null>;
-  listProjects(): Promise<WritingProjectContext[]>;
+  listProjects(filter?: { paperWorkspaceId?: string }): Promise<WritingProjectContext[]>;
   saveKnowledgeBundle(bundle: CompiledWritingKnowledgeBundle): Promise<string>;
   loadKnowledgeBundle(projectId: string): Promise<CompiledWritingKnowledgeBundle | null>;
   getRoundDirectory(projectId: string, roundIndex: number): string;
@@ -66,6 +82,11 @@ export interface PaperWritingWorkspaceRepository {
     artifactName: string,
     payload: unknown,
   ): Promise<string>;
+  loadTraceArtifact(
+    projectId: string,
+    roundIndex: number,
+    artifactName: string,
+  ): Promise<unknown | null>;
   appendLedgerSnapshot(
     projectId: string,
     roundIndex: number,
@@ -75,6 +96,11 @@ export interface PaperWritingWorkspaceRepository {
   listRoundRecords(projectId: string): Promise<MultiRoundReviewRoundRecord[]>;
   recordEscalation(packet: HumanEscalationPacket): Promise<string>;
   loadEscalation(projectId: string): Promise<HumanEscalationPacket | null>;
+  loadEscalationState(projectId: string): Promise<PaperWritingEscalationState | null>;
+  resolveEscalation(
+    projectId: string,
+    input: ResolvePaperWritingEscalationInput,
+  ): Promise<PaperWritingEscalationState>;
 }
 
 export class FilePaperWritingWorkspaceRepository implements PaperWritingWorkspaceRepository {
@@ -92,11 +118,19 @@ export class FilePaperWritingWorkspaceRepository implements PaperWritingWorkspac
     return path.join(this.projectDir(projectId), 'rounds', formatRoundFolder(roundIndex));
   }
 
-  async createProject(context: WritingProjectContext): Promise<WritingProjectContext> {
+  async createProject(
+    context: WritingProjectContext,
+    options?: { paperWorkspaceId?: string | null },
+  ): Promise<WritingProjectContext> {
     assertSafeIdentifier(context.project_id, 'project_id');
     const dir = this.projectDir(context.project_id);
     await mkdir(path.join(dir, 'rounds'), { recursive: true });
     await atomicWriteJson(path.join(dir, 'project-context.json'), context);
+    if (options?.paperWorkspaceId) {
+      await atomicWriteJson(path.join(dir, 'project-meta.json'), {
+        paper_workspace_id: options.paperWorkspaceId,
+      });
+    }
     return context;
   }
 
@@ -106,7 +140,7 @@ export class FilePaperWritingWorkspaceRepository implements PaperWritingWorkspac
     );
   }
 
-  async listProjects(): Promise<WritingProjectContext[]> {
+  async listProjects(filter?: { paperWorkspaceId?: string }): Promise<WritingProjectContext[]> {
     let entries;
     try {
       entries = await readdir(this.storageRoot, { withFileTypes: true });
@@ -121,6 +155,14 @@ export class FilePaperWritingWorkspaceRepository implements PaperWritingWorkspac
     for (const entry of entries) {
       if (!entry.isDirectory() || !SAFE_ID_PATTERN.test(entry.name)) {
         continue;
+      }
+      if (filter?.paperWorkspaceId) {
+        const meta = await readJsonIfExists<{ paper_workspace_id?: string | null }>(
+          path.join(this.projectDir(entry.name), 'project-meta.json'),
+        );
+        if (meta?.paper_workspace_id !== filter.paperWorkspaceId) {
+          continue;
+        }
       }
       const loaded = await this.loadProject(entry.name);
       if (loaded) {
@@ -154,6 +196,16 @@ export class FilePaperWritingWorkspaceRepository implements PaperWritingWorkspac
     const tracePath = path.join(roundDir, 'traces', `${safeName}.json`);
     await atomicWriteJson(tracePath, payload);
     return path.relative(this.projectDir(projectId), tracePath).replaceAll('\\', '/');
+  }
+
+  async loadTraceArtifact(
+    projectId: string,
+    roundIndex: number,
+    artifactName: string,
+  ): Promise<unknown | null> {
+    const safeName = assertSafeIdentifier(artifactName, 'artifact_name');
+    const roundDir = this.getRoundDirectory(projectId, roundIndex);
+    return readJsonIfExists<unknown>(path.join(roundDir, 'traces', `${safeName}.json`));
   }
 
   async appendLedgerSnapshot(
@@ -207,6 +259,13 @@ export class FilePaperWritingWorkspaceRepository implements PaperWritingWorkspac
   async recordEscalation(packet: HumanEscalationPacket): Promise<string> {
     const escalationPath = path.join(this.projectDir(packet.project_id), 'escalation-packet.json');
     await atomicWriteJson(escalationPath, packet);
+    const statePath = path.join(this.projectDir(packet.project_id), 'escalation-state.json');
+    await atomicWriteJson(statePath, {
+      packet,
+      resolved_at: null,
+      resolution_action: null,
+      resolution_note: null,
+    } satisfies PaperWritingEscalationState);
     return path.relative(this.projectDir(packet.project_id), escalationPath).replaceAll('\\', '/');
   }
 
@@ -214,5 +273,39 @@ export class FilePaperWritingWorkspaceRepository implements PaperWritingWorkspac
     return readJsonIfExists<HumanEscalationPacket>(
       path.join(this.projectDir(projectId), 'escalation-packet.json'),
     );
+  }
+
+  async loadEscalationState(projectId: string): Promise<PaperWritingEscalationState | null> {
+    const state = await readJsonIfExists<PaperWritingEscalationState>(
+      path.join(this.projectDir(projectId), 'escalation-state.json'),
+    );
+    if (state) return state;
+    const packet = await this.loadEscalation(projectId);
+    if (!packet) return null;
+    return {
+      packet,
+      resolved_at: null,
+      resolution_action: null,
+      resolution_note: null,
+    };
+  }
+
+  async resolveEscalation(
+    projectId: string,
+    input: ResolvePaperWritingEscalationInput,
+  ): Promise<PaperWritingEscalationState> {
+    const existing = await this.loadEscalationState(projectId);
+    if (!existing) {
+      throw new Error(`No active escalation found for project: ${projectId}`);
+    }
+    const updated: PaperWritingEscalationState = {
+      packet: existing.packet,
+      resolved_at: input.resolved_at ?? new Date().toISOString(),
+      resolution_action: input.resolution_action,
+      resolution_note: input.resolution_note,
+    };
+    const statePath = path.join(this.projectDir(projectId), 'escalation-state.json');
+    await atomicWriteJson(statePath, updated);
+    return updated;
   }
 }

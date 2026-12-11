@@ -133,7 +133,7 @@
   - `pnpm ci:prisma-drift` passes against a disposable shadow DB; `pnpm db:context:check`, `pnpm typecheck`, and `pnpm lint` pass cleanly.
   - `paper-writing-routes.integration.test.ts` and Prisma repository tests pass (`phase3-persistence-and-api-closure`) with zero regression in existing `paper-workspace-routes` or `M-001` tests.
   - Standalone HTML mock delivered at `~/Desktop/html-communication/paper-writing-workbench/index.html` and ready for user review before Phase 3B.
-- Verification: `phase3-persistence-and-api-closure`.
+- Verification: `phase3-persistence-and-api-closure` (passed). **Phase 3A closed (2026-12-11)**; standalone static HTML mock delivered at `/Users/yurui/Desktop/html-communication/paper-writing-workbench/index.html` and awaiting user review/approval before Phase 3B.
 - Recovery: Additive Prisma tables (no destructive alterations to existing tables), isolated `/paper-writing/**` Fastify plugin, and out-of-repo HTML mock; roll back cleanly without touching existing `M-001` data.
 
 ### Phase 3B — Desktop Paper Writing & Multi-Round Review Workbench UI (provisional, gated on HTML mock approval)
@@ -167,7 +167,7 @@
 - Authorized boundary: through phase 3a
 - [x] Decisions: user confirmed both Phase 3 top-level decisions (full-surface `PaperWritingToolView` + inline Paper Workspace launch card, and 5 normalized Prisma models with disk-backed PDF/PNG artifacts, 2026-12-11).
 - [x] Design: Phase 1–2 settled design and Phase 3A/3B Prisma schema, HTTP API, and desktop Paper Workspace integration boundaries are recorded in `02-architecture.md`.
-- [x] Route: Phases 1–2 are closed; Phase 3A is concrete and executable with exit, verification, and recovery criteria; Phases 3B and 4 remain `(provisional)` pending HTML mock approval and Paper 2 run.
+- [x] Route: Phases 1–3A are closed; Phase 3B (desktop workbench UI) remains `(provisional)` pending user approval of the Phase 3A standalone HTML mock and authorization `through phase 3b`; Phase 4 remains `(provisional)`.
 - [x] Verification: Phase 3A/3B/4 verification items (including Prisma shadow-DB drift, `db:context:check`, API integration, HTML mock conformance, and shipping-config E2E walk) and deployment changes (Prisma migration) are scheduled in `verification.md`.
 
 ## Risks and recovery
