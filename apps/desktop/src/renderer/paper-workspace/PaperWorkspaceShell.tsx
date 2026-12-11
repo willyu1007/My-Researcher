@@ -1831,10 +1831,10 @@ export function PaperWorkspaceShell({
                         }
                       }}
                     >
-                      <option value="stop_at_human_gates">自动推进（关键节点停顿）</option>
+                      <option value="stop_at_human_gates">关键节点停顿</option>
                       <option value="confirm_each_step">每步确认</option>
                       <option value="discuss_only">仅讨论</option>
-                      <option value="auto_safe">安全自动</option>
+                      <option value="auto_safe">全自动</option>
                     </select>
                     <select
                       className="pw-pill-select"
@@ -1896,10 +1896,10 @@ export function PaperWorkspaceShell({
                     >
                       <option value="codex">Codex</option>
                       <option value="claude" disabled>
-                        Claude（即将支持）
+                        Claude
                       </option>
                       <option value="cursor" disabled>
-                        Cursor（即将支持）
+                        Cursor
                       </option>
                     </select>
                   </div>

@@ -1026,16 +1026,27 @@
 }
 
 .pw-pill-select {
-  border: 1px solid var(--pw-border);
-  background: var(--pw-surface-soft);
+  border: 0;
+  background: transparent;
   color: var(--pw-text-secondary);
-  border-radius: 7px;
-  height: 28px;
-  padding: 0 8px;
+  border-radius: 6px;
+  height: 26px;
+  padding: 0 6px;
   font-family: inherit;
   font-size: 12px;
   line-height: 1;
   cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.pw-pill-select:hover:not(:disabled) {
+  background: var(--pw-surface-hover);
+  color: var(--pw-text);
+}
+
+.pw-pill-select:focus-visible {
+  outline: 2px solid var(--pw-accent);
+  outline-offset: 1px;
 }
 
 /* Collapsible Right Floating Panel (Single-surface de-nested) */
@@ -1090,6 +1101,11 @@
   flex: 1;
   min-height: 0;
   padding: 14px 14px 20px;
+}
+
+.pw-float-body .pw-decision-section:first-child {
+  padding-top: 0;
+  border-top: 0;
 }
 
 .pw-spine-phase {

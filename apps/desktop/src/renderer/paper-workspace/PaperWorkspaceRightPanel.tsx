@@ -107,19 +107,6 @@ export function PaperWorkspaceRightPanel({
       <div className="pw-float-body pw-scroll">
         {activeTab === 'progress' && projection && (
           <div>
-            <div className="pw-decision-head">
-              <div>
-                <div className="pw-decision-title">{projection.current_stage_label}</div>
-                <div className="pw-decision-sub">
-                  已完成{' '}
-                  <span className="pw-num">
-                    {projection.completed_leaf_count}/{projection.total_leaf_count}
-                  </span>{' '}
-                  项 · {projection.status_badge}
-                </div>
-              </div>
-            </div>
-
             {projection.alerts.map((alert) => (
               <div
                 key={alert.code}

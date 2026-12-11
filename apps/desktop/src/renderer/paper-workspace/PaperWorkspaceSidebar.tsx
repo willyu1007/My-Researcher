@@ -123,16 +123,18 @@ export function PaperWorkspaceSidebar({
             }}
           >
             <span className="pw-paper-title">{ws.display_title}</span>
-            <span className="pw-paper-sub">
-              <span>{isParked ? '已搁置' : isRejected ? '选题' : item.stage_badge}</span>
-              {isRejected && <span className="pw-status-chip rejected">研究已拒绝</span>}
-              {!isRejected && item.has_ambiguous_command && (
-                <span className="pw-status-chip rejected">需核对</span>
-              )}
-              {!isRejected && !item.has_ambiguous_command && item.has_pending_human_gate && (
-                <span className="pw-status-chip warm">待判断</span>
-              )}
-            </span>
+            {(isParked || isRejected || item.has_ambiguous_command || item.has_pending_human_gate) && (
+              <span className="pw-paper-sub">
+                {isParked && <span className="pw-status-chip">已搁置</span>}
+                {isRejected && <span className="pw-status-chip rejected">研究已拒绝</span>}
+                {!isRejected && item.has_ambiguous_command && (
+                  <span className="pw-status-chip rejected">需核对</span>
+                )}
+                {!isRejected && !item.has_ambiguous_command && item.has_pending_human_gate && (
+                  <span className="pw-status-chip warm">待判断</span>
+                )}
+              </span>
+            )}
           </button>
 
           <button
