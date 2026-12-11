@@ -42,6 +42,13 @@
       "milestone_id": "M-000",
       "status": "planned",
       "description": "Own how research-lifecycle agent invocations are executed: the execution lines (provider LLM, operator-assisted Codex, product-driven Codex CLI, mocked fixtures), the product-owned tool surfaces they may use, and the provenance, budget and isolation guarantees each line carries."
+    },
+    {
+      "id": "F-004",
+      "title": "Paper Writing & Multi-Round Review Panel",
+      "milestone_id": "M-000",
+      "status": "planned",
+      "description": "Own CS top-conference English LaTeX paper writing management, upstream knowledge compilation, specialized CLI-first writing/verification agents, cross-model heterogeneous multi-round review panels, and desktop Paper Writing Workbench integration."
     }
   ],
   "ideas": [
@@ -1321,6 +1328,14 @@
       "updated": "2026-12-06",
       "dev_docs_path": "dev-docs/active/paper-implementation-real-flow-findings",
       "feature_id": "F-001"
+    },
+    {
+      "id": "T-160",
+      "slug": "paper-writing-management-and-review-panel",
+      "status": "planned",
+      "updated": "2026-12-11",
+      "dev_docs_path": "dev-docs/active/paper-writing-management-and-review-panel",
+      "feature_id": "F-004"
     }
   ]
 }

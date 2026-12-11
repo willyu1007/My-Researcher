@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "task_id": "T-160",
+  "slug": "paper-writing-management-and-review-panel",
+  "keywords": [
+    "paper-writing",
+    "multi-round-review-panel",
+    "heterogeneous-reviewers",
+    "latex-submission",
+    "upstream-knowledge-reuse",
+    "cli-agent-core"
+  ]
+}

@@ -66,6 +66,15 @@
 | T-152 codex-app-server-transport | archived | dev-docs/archive/codex-app-server-transport |
 | T-153 topic-selection-codex-product-workflow | done | dev-docs/active/topic-selection-codex-product-workflow |
 
+### F-004 Paper Writing & Multi-Round Review Panel
+
+- Status: planned
+- Description: Own CS top-conference English LaTeX paper writing management, upstream knowledge compilation, specialized CLI-first writing/verification agents, cross-model heterogeneous multi-round review panels, and desktop Paper Writing Workbench integration.
+
+| Task | Status | Dev Docs |
+| --- | --- | --- |
+| T-160 paper-writing-management-and-review-panel | planned | dev-docs/active/paper-writing-management-and-review-panel |
+
 ## M-001 LLM Research Lifecycle v1
 
 - Status: in-progress
