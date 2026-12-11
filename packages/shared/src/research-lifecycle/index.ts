@@ -78,3 +78,5 @@ export * from './experiment-foundation-local-process-provider-v1-contracts.js';
 
 export * from './paper-implementation-experiment-preparation-contracts.js';
 export * from './paper-workspace-contracts.js';
+export * from './paper-writing-contracts.js';
+export * from './research-debate-convergence-primitives.js';

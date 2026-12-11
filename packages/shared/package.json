@@ -90,6 +90,8 @@
     "./research-lifecycle/paper-implementation-experiment-preparation-contracts": "./src/research-lifecycle/paper-implementation-experiment-preparation-contracts.ts",
     "./research-lifecycle/paper-implementation-writing-delivery-contracts": "./src/research-lifecycle/paper-implementation-writing-delivery-contracts.ts",
     "./research-lifecycle/paper-workspace-contracts": "./src/research-lifecycle/paper-workspace-contracts.ts",
+    "./research-lifecycle/paper-writing-contracts": "./src/research-lifecycle/paper-writing-contracts.ts",
+    "./research-lifecycle/research-debate-convergence-primitives": "./src/research-lifecycle/research-debate-convergence-primitives.ts",
     "./research-lifecycle/loopback-authority": {
       "types": "./src/research-lifecycle/loopback-authority.d.mts",
       "default": "./src/research-lifecycle/loopback-authority.mjs"

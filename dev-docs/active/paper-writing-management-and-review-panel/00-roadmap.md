@@ -71,7 +71,7 @@
   - `pnpm typecheck` and `pnpm lint` pass cleanly with zero regressions in existing `packages/shared` and `apps/backend` tests.
   - All Phase 1 unit and integration suites pass (`phase1-shared-debate-contracts`, `phase1-heterogeneous-panel-convergence`, `phase1-latex-blind-repro-gates`).
   - A live end-to-end CLI dry run on a real CS English LaTeX fixture (e.g., Paper 1 SIGIR snapshot copy in scratch) produces valid trace artifacts, deterministic gate reports, structured 3-family review packets, 1-to-1 dispositions, and clean convergence/escalation state.
-- Verification: `phase1-shared-debate-contracts`, `phase1-heterogeneous-panel-convergence`, `phase1-latex-blind-repro-gates`.
+- Verification: `phase1-shared-debate-contracts` (passed), `phase1-latex-blind-repro-gates` (passed), `phase1-heterogeneous-panel-convergence` (deterministic/mocked & live CLI flag/trace passed), `phase1-live-authenticated-cli-smoke` (pending local CLI OAuth/auth refresh).
 - Recovery: Purely additive modules (`packages/shared/src/research-lifecycle/paper-writing*`, `apps/backend/src/services/paper-writing/`, `scripts/paper-writing-cli.mjs`); revert cleanly with zero migration or existing-module impact.
 
 ### Phase 2 — Upstream Knowledge Compiler & External Import Bridge (provisional)

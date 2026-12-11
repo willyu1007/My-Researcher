@@ -5,8 +5,8 @@ Build a formal CS top-conference English LaTeX paper writing management and cros
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 1 — Execution Core, Shared Debate Semantics & Heterogeneous Review Panel (authorized through phase 1)
-- Next step: Implement Phase 1 Step 1 (`packages/shared/src/research-lifecycle/research-debate-convergence-primitives.ts` and `paper-writing-contracts.ts`) followed by the file-backed repository, deterministic gates, 3-family CLI runner layer, multi-round orchestrator, and CLI entrypoint.
+- Current phase: Phase 1 — Execution Core, Shared Debate Semantics & Heterogeneous Review Panel (implementation & deterministic/mocked verification complete; 1 live-auth smoke check remaining to close Phase 1)
+- Next step: Refresh local CLI authentication for at least 2 of `{codex (~/.codex-my-researcher), claude (~/.claude), gemini (~/.gemini)}` and run `phase1-live-authenticated-cli-smoke` to close Phase 1; then plan and authorize Phase 2 (Upstream Knowledge Compiler & External Import Bridge).
 - Blocker: none
 
 ## Done when
