@@ -5,8 +5,8 @@ Build a formal CS top-conference English LaTeX paper writing management and cros
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 2 closed — ready to plan Phase 3 (Formal Backend Persistence & Desktop Paper Writing Workbench)
-- Next step: Confirm whether to enter Phase 3 planning (Prisma repository + HTTP API + standalone HTML UI mock for desktop Paper Writing & Review Workbench) or run an early CLI dogfooding pass on Paper 2 first.
+- Current phase: Phase 3A — Prisma Persistence, Backend HTTP API & Desktop Workbench HTML Mock (authorized through phase 3a; Phases 1–2 closed)
+- Next step: Add 5 Prisma models + shadow-verified migration + `docs/context/db/schema.json` sync, implement `PrismaPaperWritingWorkspaceRepository` and `/paper-writing/**` HTTP routes in `apps/backend`, and deliver the standalone HTML mock at `~/Desktop/html-communication/paper-writing-workbench/index.html` for user approval before Phase 3B.
 - Blocker: none
 
 ## Done when

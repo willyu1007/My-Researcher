@@ -16,16 +16,16 @@
 ## Outstanding verification
 
 - **Label:** `phase3-persistence-and-api-closure`
-  - **Behavior to prove & qualification:** Prisma schema/migration (`pnpm db:context:check`), Prisma `PaperWritingWorkspaceRepository`, and backend HTTP endpoints persist and recover multi-round writing/review state cleanly (`pnpm typecheck`, `pnpm lint`, backend integration tests).
-  - **Condition to run:** Phase 2 closed; Phase 3 persistence and API implemented.
+  - **Behavior to prove & qualification:** Prisma schema & migration pass disposable shadow-DB drift check (`pnpm ci:prisma-drift`) and DMMF constraint check (`pnpm db:context:check`), `PrismaPaperWritingWorkspaceRepository` + backend `/paper-writing/**` Fastify routes persist and recover projects, compiled upstream knowledge bundles (from live repositories), multi-round reviews, traces, escalation resolution, and submission export (`pnpm typecheck`, `pnpm lint`, `paper-writing-routes.integration.test.ts`, Prisma repository integration test, plus zero regression in `paper-workspace-routes.integration.test.ts`).
+  - **Condition to run:** Phase 3A Prisma migration, repository, and HTTP routes implemented; local PostgreSQL running for shadow-DB drift and Prisma integration check.
   - **Owner:** This task (`My-Researcher`).
 - **Label:** `phase3-desktop-ui-mock-conformance`
-  - **Behavior to prove & qualification:** Implemented Paper Writing & Multi-Round Review Workbench in `apps/desktop/` matches the user-approved standalone HTML mock and `docs/context/ui/current-state-alignment.md` token/component contracts (authoritative interface artifact to be recorded upon mock approval).
-  - **Condition to run:** Phase 3 standalone HTML mock approved and desktop UI implemented.
+  - **Behavior to prove & qualification:** Implemented `PaperWritingToolView` and Paper Workspace Writing launch card in `apps/desktop/` match the user-approved standalone HTML mock (`~/Desktop/html-communication/paper-writing-workbench/index.html`) and `docs/context/ui/current-state-alignment.md` token/component contracts (zero inline `style={{...}}`, zero raw hex colors, single `ui/styles/ui.css` entrypoint).
+  - **Condition to run:** Phase 3A standalone HTML mock approved by user and Phase 3B desktop UI implemented.
   - **Owner:** This task (`My-Researcher`).
 - **Label:** `phase3-desktop-workbench-e2e`
-  - **Behavior to prove & qualification:** End-to-end user-path walk on a shipping-configuration Electron client build covering manuscript project creation/import, multi-round heterogeneous review execution trace view, escalation/sign-off checkpoint, and submission package export.
-  - **Condition to run:** Phase 3 desktop workbench implemented and `phase3-persistence-and-api-closure` passed.
+  - **Behavior to prove & qualification:** End-to-end user-path walk on a shipping-configuration Electron/desktop client build against the live backend covering: opening Paper Writing Workbench from Paper Workspace, compiling upstream or importing a CS LaTeX directory, inspecting Claim-Evidence Ledger & Knowledge Query, running deterministic gates & multi-round review trace inspection, resolving an escalation checkpoint, and exporting the submission package.
+  - **Condition to run:** Phase 3B desktop workbench implemented and `phase3-persistence-and-api-closure` + `phase3-desktop-ui-mock-conformance` passed.
   - **Owner:** This task (`My-Researcher`).
 - **Label:** `phase4-paper2-full-lifecycle-dogfood`
   - **Behavior to prove & qualification:** Paper 2 runs end-to-end starting from `topic-selection` through `paper-implementation` into `paper-writing` and completes a verified multi-round heterogeneous review cycle with upstream knowledge reuse and zero blind-review leaks.
@@ -38,4 +38,5 @@
 
 ## Deployment changes
 
-None
+- **Database migration (Phase 3A, target: local dev Postgres `my_researcher_dev`)**: Additive Prisma migration adding 5 new tables (`PaperWritingProject`, `PaperWritingKnowledgeBundle`, `PaperWritingReviewRound`, `PaperWritingTraceArtifact`, `PaperWritingEscalation`) with no destructive changes to existing tables. Apply locally via `pnpm db:dev:migrate` after passing disposable shadow-DB drift check (`pnpm ci:prisma-drift`) and `pnpm db:context:check`. Rollback: drop the 5 additive tables cleanly before release if reverted.
+  - Confirmation item: `phase3-persistence-and-api-closure` (verifies migration replay on disposable shadow DB + DMMF schema alignment + live Prisma read/write).

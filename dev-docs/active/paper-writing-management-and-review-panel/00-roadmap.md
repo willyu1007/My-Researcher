@@ -33,6 +33,8 @@
 | Shared debate-semantics extraction boundary | A: Add pure, zero-dependency shared debate/disposition/convergence primitives in `packages/shared/src/research-lifecycle/` for `paper-writing` without touching existing `M-001` runtime services in Phase 1; B: Refactor existing `paper-implementation` & `topic-selection` debate services simultaneously in Phase 1 | **Option A**: extract canonical pure disposition/convergence primitives into `packages/shared` for immediate use by `paper-writing` while keeping `M-001` services untouched (zero regression blast radius); optional `M-001` consolidation deferred | decided | Researcher | User confirmation 2026-12-11 | Delivers full semantic sharing with `paper-implementation-trace-debate-semantics.ts` & `T-150` while protecting existing `M-001` test suites |
 | Phase 2 upstream compiler intake mode | A: Consume narrow read-only repository interfaces (`Pick<..., ...>`) directly in backend services AND accept a schema-validated `UpstreamKnowledgeRawSnapshot` JSON via CLI (`compile-upstream --snapshot`), keeping Phase 2 Postgres-independent yet zero-rewrite-ready for Phase 3; B: Wire Prisma DB connections directly into CLI scripts in Phase 2 | **Option A**: repository-interface compiler + offline snapshot CLI intake (zero premature Prisma coupling in Phase 2) | decided | Researcher | User confirmation 2026-12-11 | Enables full upstream projection tests with in-memory/fixture repositories now and seamless Prisma injection in Phase 3 |
 | Phase 2 on-demand knowledge retrieval surface | A: Persist read-only `knowledge-bundle.json` + compiled `.bib` in workspace artifacts, inject a concise claim-ceiling/risk/numeric digest into prompts, and provide a deterministic read-only `query-knowledge` CLI/service tool (deferring live backend MCP server hosting to Phase 3); B: Launch a standalone MCP server process in Phase 2 | **Option A**: compiled read-only bundle + prompt digest + deterministic `query-knowledge` service/CLI in Phase 2; live backend MCP exposure in Phase 3 | decided | Researcher | User confirmation 2026-12-11 | Keeps Phase 2 self-contained, auditable, and read-only across all CLI runners (`codex`, `claude`, `gemini`) |
+| Phase 3 desktop UI integration surface | A: Full-surface `PaperWritingToolView` launched from Paper Workspace's Writing stage (matching `ExperimentFoundationToolView` & `AdvancedLiteratureToolView` in `App.tsx`) plus a compact status/launch card inside `ExperimentAndWritingCards.tsx`; B: Squeeze all multi-round review traces, claim ledger, knowledge query, and gate outputs into the narrow right floating drawer | **Option A**: calm full-surface `PaperWritingToolView` launched from Paper Workspace + compact inline Writing stage summary card, preceded by a standalone HTML mock at `~/Desktop/html-communication/paper-writing-workbench/` for user approval | decided | Researcher | User confirmation 2026-12-11 | Preserves `docs/context/ui/current-state-alignment.md` single-shell discipline while giving dense multi-round review traces & escalation decisions clean visual hierarchy |
+| Phase 3 Prisma persistence & binary artifact split | A: 5 normalized Prisma models (`PaperWritingProject`, `PaperWritingKnowledgeBundle`, `PaperWritingReviewRound`, `PaperWritingTraceArtifact`, `PaperWritingEscalation`, all index/FK names `<=63B` pinned via `map:`) while large compiled PDFs and rendered page PNGs stay on local disk referenced by path + SHA-256; B: Store PDFs/PNGs as bytea blobs in Postgres | **Option A**: structured metadata/rounds/dispositions/traces/escalations in Postgres + binary PDF/PNG build outputs on local disk with SHA-256 provenance | decided | Researcher | User confirmation 2026-12-11 | Keeps Postgres lean, passes `pnpm ci:prisma-drift` & `pnpm db:context:check`, and matches existing `PaperWorkspaceFileDiffSnapshot` conventions |
 
 ### Assumptions
 
@@ -100,18 +102,52 @@
 - Verification: `phase2-upstream-knowledge-projection` (passed), `phase2-local-import-parity` (passed). **Phase 2 closed (2026-12-11)**.
 - Recovery: Purely additive modules under `packages/shared` and `apps/backend/src/services/paper-writing/`; read-only projections leave upstream repositories untouched and revert cleanly with zero migration impact.
 
-### Phase 3 — Formal Backend Persistence & Desktop Paper Writing Workbench (provisional)
-- Outcome: Formal `My-Researcher` module integration (Prisma persistence + repository interfaces + HTTP API + approved HTML-mock-backed desktop Paper Writing & Multi-Round Review Workbench UI) exposing manuscript versions, claim-evidence ledger, multi-round review panel traces, escalation checkpoints, and final submission package export.
-- Approach: Swap the Phase 1 file-backed `PaperWritingWorkspaceRepository` for a Prisma-backed implementation via repository interfaces; add HTTP routes/controllers; produce and get user approval on a standalone HTML UI mock per `AGENTS.md` before implementing desktop renderer surfaces.
+### Phase 3A — Prisma Persistence, Backend HTTP API & Desktop Workbench HTML Mock
+- Outcome: Formal backend persistence (`PrismaPaperWritingWorkspaceRepository` + versioned migration + `docs/context/db/schema.json` alignment), Fastify HTTP API (`/paper-writing/**` wired directly to live upstream `My-Researcher` repositories in `apps/backend/src/app.ts`), full backend integration + Prisma drift verification, AND a standalone static HTML UI mock (`~/Desktop/html-communication/paper-writing-workbench/index.html`) ready for user review before Phase 3B desktop TSX implementation.
+- Approach: Follow `prisma/migrations/AGENTS.md` and `sync-db-from-prisma` to add 5 additive Prisma models (`pw_writing_*` pinned short index/FK names `<= 63` bytes); implement `PrismaPaperWritingWorkspaceRepository` against the existing `PaperWritingWorkspaceRepository` interface with zero rewrite of Phase 1–2 orchestration/compiler services; wire `PaperWritingController` + `registerPaperWritingRoutes` into `apps/backend/src/app.ts` using live upstream repositories (`paperWorkspaceRepository`, `literatureRepository`, `topicSelection*`, `paperImplementation*`); design and deliver the standalone static HTML mock strictly honoring `ui/styles/tokens.css`, `contract.css`, and `paper-workspace.css` (`morethan.light` / `morethan.dark`).
 - Planned changes:
-  1. Add Prisma models, migration (`prisma/migrations/AGENTS.md`), repositories, and backend HTTP routes/controllers.
-  2. Design and obtain approval for standalone HTML mock of the Paper Writing & Review Workbench (`docs/context/ui/current-state-alignment.md`).
-  3. Implement desktop UI integrated into `apps/desktop/` and verify end-to-end API/UI flows on a shipping-config client build.
-- Affected boundaries / entry points: `prisma/schema.prisma`, `docs/context/db/schema.json`, `apps/backend/`, `apps/desktop/`, `ui/styles/`.
-- Dependencies: Phase 2 closure; user approval of standalone HTML UI mock.
-- Exit criteria: End-to-end writing management, multi-round heterogeneous review monitoring, human escalation/sign-off, and artifact export work through the desktop workbench with `pnpm db:context:check`, typecheck, lint, UI match check, and targeted tests passing.
-- Verification: `phase3-persistence-and-api-closure`, `phase3-desktop-workbench-e2e`, `phase3-desktop-ui-mock-conformance`.
-- Recovery: Additive schema/routes/UI isolated under the new `paper-writing` domain boundary; roll back via disposable migration discipline prior to release.
+  1. **Prisma schema, migration & DB context alignment** (`prisma/schema.prisma`, `prisma/migrations/<ts>_add_paper_writing_workbench_tables/migration.sql`, `docs/context/db/schema.json`):
+     - Add `PaperWritingProject`, `PaperWritingKnowledgeBundle`, `PaperWritingReviewRound`, `PaperWritingTraceArtifact`, and `PaperWritingEscalation` models with pinned `map:` names (`<= 63` bytes).
+     - Validate via disposable shadow DB (`pnpm ci:prisma-drift`) and sync/verify `pnpm db:context:sync` + `pnpm db:context:check`.
+  2. **Prisma repository implementation** (`apps/backend/src/repositories/prisma/prisma-paper-writing-workspace-repository.ts` + unit/Prisma tests):
+     - Implements `PaperWritingWorkspaceRepository` (`createProject`, `loadProject`, `listProjects`, `saveKnowledgeBundle`, `loadKnowledgeBundle`, `saveTraceArtifact`, `appendLedgerSnapshot`, `saveRoundRecord`, `listRoundRecords`, `recordEscalation`, `loadEscalation`) plus explicit escalation resolution (`resolveEscalation`) and trace lookup (`getTraceArtifact`).
+     - Business services remain strictly behind `PaperWritingWorkspaceRepository` (never import Prisma directly).
+  3. **Backend HTTP API & live upstream wiring** (`apps/backend/src/controllers/paper-writing-controller.ts`, `apps/backend/src/routes/paper-writing-routes.ts`, `apps/backend/src/routes/paper-writing-routes.integration.test.ts`, additive wiring in `apps/backend/src/app.ts`):
+     - Endpoints under `/paper-writing`:
+       - `GET /paper-writing/projects`, `GET /paper-writing/projects/:projectId`
+       - `POST /paper-writing/projects/compile-upstream` (compiles live from `workspace_id` using real backend upstream repositories!)
+       - `POST /paper-writing/projects/import-local` (local CS LaTeX directory import)
+       - `GET /paper-writing/projects/:projectId/knowledge` & `POST /paper-writing/projects/:projectId/knowledge/query`
+       - `POST /paper-writing/projects/:projectId/gates` (runs deterministic LaTeX/Overfull/page-budget/blind/repro gates)
+       - `POST /paper-writing/projects/:projectId/review` (executes bounded multi-round review cycle; supports `mode: 'live' | 'mocked'`, `review_only`, `max_rounds`)
+       - `GET /paper-writing/projects/:projectId/rounds` & `GET /paper-writing/projects/:projectId/rounds/:roundIndex/traces/:artifactName`
+       - `GET /paper-writing/projects/:projectId/escalation` & `POST /paper-writing/projects/:projectId/escalation/resolve` (explicit human PI sign-off / scope resolution)
+       - `POST /paper-writing/projects/:projectId/export-package` (exports verified submission summary manifest + blind-hygiene/gate certificate + grounded `.bib` into target artifact dir)
+     - Wired cleanly in `apps/backend/src/app.ts`: uses `PrismaPaperWritingWorkspaceRepository` when `PAPER_WORKSPACE_REPOSITORY === 'prisma'`, and `FilePaperWritingWorkspaceRepository` (under isolated local data root) in memory/test mode.
+  4. **Standalone static HTML UI mock** (`~/Desktop/html-communication/paper-writing-workbench/index.html`):
+     - Grounded strictly in `My-Researcher`'s `morethan.light` / `morethan.dark` token scale, `data-ui` contracts, and calm `paper-workspace.css` layout.
+     - Demonstrates: (a) compact Writing & Review launch card inside Paper Workspace's Writing stage, and (b) full-surface `PaperWritingToolView` with Project/Venue Header + Deterministic Gate Strip, Round Timeline & 3-Family Heterogeneous Panelist Trace Inspector + 1-to-1 Author Dispositions + Off-Limits Badges, Human PI Escalation Sign-Off Card, Claim-to-Evidence Ledger & On-Demand Knowledge Query Drawer, and Submission Package Export view.
+- Affected boundaries / entry points: `prisma/schema.prisma`, `prisma/migrations/`, `docs/context/db/schema.json`, `apps/backend/src/repositories/prisma/`, `apps/backend/src/controllers/`, `apps/backend/src/routes/`, `apps/backend/src/app.ts`, `~/Desktop/html-communication/paper-writing-workbench/`. Zero edits to `apps/desktop/` until HTML mock is approved.
+- Dependencies: Phase 2 closed; user confirmation of the 2 Phase 3 decisions + authorization `through phase 3a`.
+- Exit criteria:
+  - `pnpm ci:prisma-drift` passes against a disposable shadow DB; `pnpm db:context:check`, `pnpm typecheck`, and `pnpm lint` pass cleanly.
+  - `paper-writing-routes.integration.test.ts` and Prisma repository tests pass (`phase3-persistence-and-api-closure`) with zero regression in existing `paper-workspace-routes` or `M-001` tests.
+  - Standalone HTML mock delivered at `~/Desktop/html-communication/paper-writing-workbench/index.html` and ready for user review before Phase 3B.
+- Verification: `phase3-persistence-and-api-closure`.
+- Recovery: Additive Prisma tables (no destructive alterations to existing tables), isolated `/paper-writing/**` Fastify plugin, and out-of-repo HTML mock; roll back cleanly without touching existing `M-001` data.
+
+### Phase 3B — Desktop Paper Writing & Multi-Round Review Workbench UI (provisional, gated on HTML mock approval)
+- Outcome: Production React/TypeScript Paper Writing & Multi-Round Review Workbench integrated into `apps/desktop/src/renderer/` matching the user-approved Phase 3A HTML mock verbatim, verified on a shipping-configuration desktop build.
+- Approach: Extend `apps/desktop/src/renderer/App.tsx` (`PaperWorkspaceRetainedTool`), `PaperWorkspaceShell.tsx`, `ExperimentAndWritingCards.tsx`, and `paper-workspace-api.ts`; build `apps/desktop/src/renderer/paper-writing/PaperWritingToolView.tsx` using exclusively existing `ui/styles/ui.css` (`tokens.css`, `contract.css`, `paper-workspace.css`, additive `.pw-writing-*` selectors if needed — zero inline styles, zero raw hex colors); verify UI mock conformance and end-to-end shipping-config user-path walk.
+- Planned changes:
+  1. Add typed HTTP client methods for `/paper-writing/**` in `apps/desktop/src/renderer/paper-workspace/paper-workspace-api.ts` (or sibling `paper-writing-api.ts`).
+  2. Implement `PaperWritingToolView` + inline Paper Workspace launch/summary card matching the approved standalone HTML mock.
+  3. Run UI style/token audit (`current-state-alignment.md`), desktop typecheck, mock conformance verification, and shipping-config E2E walk.
+- Affected boundaries / entry points: `apps/desktop/src/renderer/App.tsx`, `apps/desktop/src/renderer/paper-workspace/`, `apps/desktop/src/renderer/paper-writing/`, `ui/styles/paper-workspace.css`.
+- Dependencies: Phase 3A closure AND explicit user approval of the standalone HTML mock.
+- Exit criteria: Desktop UI matches the approved HTML mock (`phase3-desktop-ui-mock-conformance`), passes `pnpm typecheck` / `pnpm lint` / zero inline styles & raw hex audit, and completes the shipping-config E2E walk (`phase3-desktop-workbench-e2e`).
+- Verification: `phase3-desktop-ui-mock-conformance`, `phase3-desktop-workbench-e2e`.
+- Recovery: Isolated `paper-writing/` renderer directory and additive route button in `App.tsx`; revert cleanly with zero impact on existing Paper Workspace flows.
 
 ### Phase 4 — Full-Lifecycle Dogfooding Validation on Paper 2 (provisional)
 - Outcome: End-to-end operational validation by running Paper 2 cleanly from `topic-selection` through `paper-implementation` into `paper-writing` and multi-round heterogeneous review, feeding real-flow findings back to harden the module.
@@ -128,11 +164,11 @@
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: through phase 2
-- [x] Decisions: user confirmed both Phase 2 top-level decisions (narrow repo-interface + offline snapshot intake, and compiled read-only bundle + `query-knowledge` retrieval surface, 2026-12-11).
-- [x] Design: Phase 1 settled design and Phase 2 upstream knowledge compiler / local import bridge contracts are recorded in `02-architecture.md`.
-- [x] Route: Phase 1 is closed; Phase 2 is concrete and executable with exit, verification, and recovery criteria; Phases 3–4 remain `(provisional)`.
-- [x] Verification: Phase 2–4 verification items (including `phase2-upstream-knowledge-projection`, `phase2-local-import-parity`, and deferred `phase4-live-multi-family-authenticated-smoke`) are scheduled in `verification.md`.
+- Authorized boundary: through phase 3a
+- [x] Decisions: user confirmed both Phase 3 top-level decisions (full-surface `PaperWritingToolView` + inline Paper Workspace launch card, and 5 normalized Prisma models with disk-backed PDF/PNG artifacts, 2026-12-11).
+- [x] Design: Phase 1–2 settled design and Phase 3A/3B Prisma schema, HTTP API, and desktop Paper Workspace integration boundaries are recorded in `02-architecture.md`.
+- [x] Route: Phases 1–2 are closed; Phase 3A is concrete and executable with exit, verification, and recovery criteria; Phases 3B and 4 remain `(provisional)` pending HTML mock approval and Paper 2 run.
+- [x] Verification: Phase 3A/3B/4 verification items (including Prisma shadow-DB drift, `db:context:check`, API integration, HTML mock conformance, and shipping-config E2E walk) and deployment changes (Prisma migration) are scheduled in `verification.md`.
 
 ## Risks and recovery
 

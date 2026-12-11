@@ -62,3 +62,20 @@ Phase 1 defines and AJV-validates the following core contracts in `packages/shar
 8. **On-Demand Knowledge Query Surface & Prompt Grounding**:
    - `KnowledgeQueryService` supports deterministic read-only queries (`literature`, `fulltext_anchors`, `claims`, `numeric_rows`, `risks_conflicts`, `negative_results`, `motives`) via TypeScript API and `scripts/paper-writing-cli.mjs query-knowledge`.
    - `MultiRoundReviewPanelService` injects a bounded Upstream Knowledge & Claim-Ceiling Digest into panelist, triage, and writer prompts when a knowledge bundle is attached to the project.
+
+### Phase 3 settled persistence, API & desktop UI integration boundaries
+9. **Prisma persistence (`prisma/schema.prisma` + `PrismaPaperWritingWorkspaceRepository`)**:
+   - Five additive normalized tables with pinned short constraint/index names (`<= 63` bytes per `prisma/migrations/AGENTS.md`):
+     - `PaperWritingProject` (`pwp_pkey`, optional FK to `PaperWorkspace` `onDelete: SetNull`, stores `WritingProjectContext` metadata + `claimEvidenceLedgerJson`)
+     - `PaperWritingKnowledgeBundle` (`pwkb_pkey`, 1-to-1/latest per project, stores compiled `CompiledWritingKnowledgeBundle` JSON + `bundleHash` + `compiledBibtex`)
+     - `PaperWritingReviewRound` (`pwrr_pkey`, unique `(projectId, roundIndex)`, stores `MultiRoundReviewRoundRecord` JSON, `decision`, `openP0P1Count`, `allGatesPassed`, `loopTranscriptHash`)
+     - `PaperWritingTraceArtifact` (`pwta_pkey`, unique `(projectId, roundIndex, artifactName)`, stores immutable runner trace JSON + `runnerFamily` + `status`)
+     - `PaperWritingEscalation` (`pwe_pkey`, stores `HumanEscalationPacket` JSON + human PI resolution fields `resolvedAt`, `resolutionAction`, `resolutionNote`)
+   - Binary/generated LaTeX build outputs (`latex-build/*.pdf`, `rendered-pages/page-*.png`) remain on local workspace/data disk referenced by path + SHA-256 rather than stored as Postgres bytea blobs.
+10. **Fastify HTTP API (`/paper-writing/**` in `apps/backend/src/app.ts`)**:
+    - `PaperWritingController` + `registerPaperWritingRoutes` expose project listing/detail, live upstream compilation (`POST /paper-writing/projects/compile-upstream` consuming the backend's real upstream repositories directly), local directory import, knowledge query, deterministic gate execution, bounded multi-round review execution, trace inspection, human escalation sign-off, and submission package export.
+    - Respects `app.ts` repository uniformity: resolves `PrismaPaperWritingWorkspaceRepository` when `PAPER_WORKSPACE_REPOSITORY === 'prisma'`, and `FilePaperWritingWorkspaceRepository` (under isolated `PAPER_ENGINEER_LOCAL_DATA_ROOT`) in memory/test mode.
+11. **Desktop UI integration (`docs/context/ui/current-state-alignment.md`)**:
+    - Follows the sole-primary-shell `PaperWorkspaceShell` architecture: adds a compact live Writing & Review status/launch card inside Paper Workspace's Writing stage (`ExperimentAndWritingCards.tsx`) and a full-surface `PaperWritingToolView` registered in `apps/desktop/src/renderer/App.tsx` (sibling to `ExperimentFoundationToolView` and `AdvancedLiteratureToolView`).
+    - Consumes exclusively `ui/styles/ui.css` (`tokens.css`, `contract.css`, `paper-workspace.css`) with zero inline styles and zero raw hex colors.
+    - Production TSX implementation in Phase 3B is strictly gated on user approval of the Phase 3A standalone HTML mock (`~/Desktop/html-communication/paper-writing-workbench/index.html`).
