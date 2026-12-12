@@ -212,6 +212,13 @@ export function normalizeOpenAiStructuredOutputSchema(schema: unknown): unknown 
       );
       continue;
     }
+    if ((key === 'oneOf' || key === 'anyOf') && Array.isArray(value)) {
+      const normalizedBranches = value.map((item) => normalizeOpenAiStructuredOutputSchema(item));
+      normalized.anyOf = Array.isArray(normalized.anyOf)
+        ? [...normalized.anyOf, ...normalizedBranches]
+        : normalizedBranches;
+      continue;
+    }
     normalized[key] = normalizeOpenAiStructuredOutputSchema(value);
   }
 

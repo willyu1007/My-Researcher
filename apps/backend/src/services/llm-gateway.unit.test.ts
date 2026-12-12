@@ -3,9 +3,10 @@ import test from 'node:test';
 import { createServer } from 'node:http';
 import { defaultLlmConfig } from './llm-config-loader.js';
 import type { LiteratureContentProcessingSettingsService } from './literature-content-processing-settings-service.js';
-import { BackendLlmGateway, LlmGatewayError } from './llm-gateway.js';
+import { BackendLlmGateway, LlmGatewayError, normalizeOpenAiStructuredOutputSchema } from './llm-gateway.js';
 import type { LlmPricingTable } from './llm-pricing-table.js';
 import { PAPER_IMPLEMENTATION_RESULT_ANALYSIS_PROFILE_ID } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-runtime-contracts';
+import { topicSelectionValueAssessmentDraftV2Schema } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-value-assessment-contracts';
 import { TopicSelectionModelProfileRegistryService } from './topic-selection-model-profile-registry-service.js';
 
 function createSettingsService(): LiteratureContentProcessingSettingsService {
@@ -509,4 +510,47 @@ test('LLM gateway computes input-only cost for embedding models (T-130 W-04)', a
   assert.equal(response.telemetry.embedding_input_tokens, 1000000);
   // input-only billing: 1M tokens * $0.13/M, no completion tokens required.
   assert.equal(response.telemetry.cost_usd, 0.13);
+});
+
+test('normalizeOpenAiStructuredOutputSchema rewrites oneOf to anyOf for OpenAI strict mode (N8 risk_source_reviews)', () => {
+  const normalized = normalizeOpenAiStructuredOutputSchema(
+    topicSelectionValueAssessmentDraftV2Schema,
+  ) as {
+    properties?: {
+      risk_source_reviews?: {
+        items?: {
+          oneOf?: unknown;
+          anyOf?: Array<{
+            additionalProperties?: boolean;
+            required?: string[];
+            properties?: {
+              classification?: { type?: string; enum?: string[]; const?: unknown };
+              deferred_item?: { additionalProperties?: boolean; required?: string[] };
+            };
+          }>;
+        };
+      };
+    };
+  };
+
+  const hasOneOf = (node: unknown): boolean => {
+    if (Array.isArray(node)) {
+      return node.some(hasOneOf);
+    }
+    if (!node || typeof node !== 'object') {
+      return false;
+    }
+    return Object.entries(node).some(([key, value]) => key === 'oneOf' || hasOneOf(value));
+  };
+
+  assert.equal(hasOneOf(normalized), false, 'normalized strict schema must not contain oneOf');
+  const reviewItem = normalized.properties?.risk_source_reviews?.items;
+  assert.equal(reviewItem?.oneOf, undefined);
+  assert.equal(reviewItem?.anyOf?.length, 2);
+  assert.equal(reviewItem?.anyOf?.[0]?.additionalProperties, false);
+  assert.equal(reviewItem?.anyOf?.[1]?.additionalProperties, false);
+  assert.equal(reviewItem?.anyOf?.[1]?.properties?.classification?.const, undefined);
+  assert.deepEqual(reviewItem?.anyOf?.[1]?.properties?.classification?.enum, ['deferred_spec']);
+  assert.equal(reviewItem?.anyOf?.[1]?.properties?.classification?.type, 'string');
+  assert.equal(reviewItem?.anyOf?.[1]?.properties?.deferred_item?.additionalProperties, false);
 });
