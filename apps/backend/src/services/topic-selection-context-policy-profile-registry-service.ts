@@ -780,7 +780,9 @@ const DEFAULT_TOPIC_SELECTION_CONTEXT_POLICY_PROFILE_REGISTRY:
         invocation_slot_id: TOPIC_SELECTION_V1B_N4_INVOCATION_SLOT_IDS.research_slice_option_draft,
         functional_template: 'candidate_for_deterministic_gate',
         context_family: 'v1b_n4_research_slice_option_generation',
-        estimated_input_token_target: 22000,
+        // Real 12-unit GROBID fulltext evidence packets reach ~30k conservatively estimated input tokens
+        // within the 128k context window; match v1c's fulltext evidence allowance.
+        estimated_input_token_target: 40000,
         estimated_output_token_budget: 4096,
         preserved_fact_kinds: [
           ...COMMON_PRESERVED_FACT_KINDS,
@@ -928,7 +930,8 @@ const DEFAULT_TOPIC_SELECTION_CONTEXT_POLICY_PROFILE_REGISTRY:
         invocation_slot_id: TOPIC_SELECTION_V1B_N6_INVOCATION_SLOT_IDS.question_candidate_draft,
         functional_template: 'candidate_for_deterministic_gate',
         context_family: 'v1b_n6_topic_question_generation',
-        estimated_input_token_target: 24000,
+        // Accommodate full 12-unit GROBID evidence packets plus selected research slice bodies.
+        estimated_input_token_target: 44000,
         estimated_output_token_budget: 4096,
         preserved_fact_kinds: [
           ...COMMON_PRESERVED_FACT_KINDS,
@@ -1106,9 +1109,8 @@ const DEFAULT_TOPIC_SELECTION_CONTEXT_POLICY_PROFILE_REGISTRY:
         invocation_slot_id: TOPIC_SELECTION_V1B_N8_INVOCATION_SLOT_IDS.value_assessment_draft,
         functional_template: 'candidate_for_deterministic_gate',
         context_family: 'v1b_n8_topic_value_assessment',
-        // The canonical source-to-question HTTP chain carries resolved evidence and contract
-        // bodies (22,687 estimated input tokens). Match the initial Debate assessor's allowance.
-        estimated_input_token_target: 28000,
+        // Real 12-unit fulltext evidence + question contract bodies fit well within the 128k window.
+        estimated_input_token_target: 44000,
         estimated_output_token_budget: 4096,
         preserved_fact_kinds: [
           ...COMMON_PRESERVED_FACT_KINDS,
@@ -1138,7 +1140,7 @@ const DEFAULT_TOPIC_SELECTION_CONTEXT_POLICY_PROFILE_REGISTRY:
           TOPIC_SELECTION_V1B_N8_BOUNDED_DEBATE_INVOCATION_SLOT_IDS.assessor_draft,
         functional_template: 'support_only_semantic',
         context_family: 'v1b_n8_topic_value_assessment',
-        estimated_input_token_target: 28000,
+        estimated_input_token_target: 44000,
         estimated_output_token_budget: 1800,
         preserved_fact_kinds: [...V1B_N8_BOUNDED_DEBATE_PRESERVED_FACT_KINDS],
         post_reuse_gates: [...V1B_N8_BOUNDED_DEBATE_POST_RUNTIME_GATES],
@@ -1154,7 +1156,7 @@ const DEFAULT_TOPIC_SELECTION_CONTEXT_POLICY_PROFILE_REGISTRY:
           TOPIC_SELECTION_V1B_N8_BOUNDED_DEBATE_INVOCATION_SLOT_IDS.value_critic,
         functional_template: 'support_only_semantic',
         context_family: 'v1b_n8_topic_value_assessment',
-        estimated_input_token_target: 32000,
+        estimated_input_token_target: 48000,
         estimated_output_token_budget: 2000,
         preserved_fact_kinds: [...V1B_N8_BOUNDED_DEBATE_PRESERVED_FACT_KINDS],
         post_reuse_gates: [...V1B_N8_BOUNDED_DEBATE_POST_RUNTIME_GATES],
@@ -1167,7 +1169,7 @@ const DEFAULT_TOPIC_SELECTION_CONTEXT_POLICY_PROFILE_REGISTRY:
           TOPIC_SELECTION_V1B_N8_BOUNDED_DEBATE_INVOCATION_SLOT_IDS.assessor_repair,
         functional_template: 'support_only_semantic',
         context_family: 'v1b_n8_topic_value_assessment',
-        estimated_input_token_target: 36000,
+        estimated_input_token_target: 52000,
         estimated_output_token_budget: 2000,
         preserved_fact_kinds: [...V1B_N8_BOUNDED_DEBATE_PRESERVED_FACT_KINDS],
         post_reuse_gates: [...V1B_N8_BOUNDED_DEBATE_POST_RUNTIME_GATES],
@@ -1180,7 +1182,7 @@ const DEFAULT_TOPIC_SELECTION_CONTEXT_POLICY_PROFILE_REGISTRY:
           TOPIC_SELECTION_V1B_N8_BOUNDED_DEBATE_INVOCATION_SLOT_IDS.synthesizer_final,
         functional_template: 'support_only_semantic',
         context_family: 'v1b_n8_topic_value_assessment',
-        estimated_input_token_target: 48000,
+        estimated_input_token_target: 60000,
         estimated_output_token_budget: 4096,
         preserved_fact_kinds: [...V1B_N8_BOUNDED_DEBATE_PRESERVED_FACT_KINDS],
         post_reuse_gates: [...V1B_N8_BOUNDED_DEBATE_POST_RUNTIME_GATES],
@@ -1197,7 +1199,7 @@ const DEFAULT_TOPIC_SELECTION_CONTEXT_POLICY_PROFILE_REGISTRY:
           TOPIC_SELECTION_V1B_N6_DIVERGENT_DEBATE_INVOCATION_SLOT_IDS.explorer,
         functional_template: 'support_only_semantic',
         context_family: 'v1b_n6_topic_question_generation',
-        estimated_input_token_target: 22000,
+        estimated_input_token_target: 40000,
         estimated_output_token_budget: 2000,
         preserved_fact_kinds: [...V1B_N6_DIVERGENT_DEBATE_PRESERVED_FACT_KINDS],
         post_reuse_gates: [...V1B_N6_DIVERGENT_DEBATE_POST_RUNTIME_GATES],
@@ -1210,7 +1212,7 @@ const DEFAULT_TOPIC_SELECTION_CONTEXT_POLICY_PROFILE_REGISTRY:
           TOPIC_SELECTION_V1B_N6_DIVERGENT_DEBATE_INVOCATION_SLOT_IDS.critic,
         functional_template: 'support_only_semantic',
         context_family: 'v1b_n6_topic_question_generation',
-        estimated_input_token_target: 24000,
+        estimated_input_token_target: 44000,
         estimated_output_token_budget: 2000,
         preserved_fact_kinds: [...V1B_N6_DIVERGENT_DEBATE_PRESERVED_FACT_KINDS],
         post_reuse_gates: [...V1B_N6_DIVERGENT_DEBATE_POST_RUNTIME_GATES],
@@ -1223,7 +1225,7 @@ const DEFAULT_TOPIC_SELECTION_CONTEXT_POLICY_PROFILE_REGISTRY:
           TOPIC_SELECTION_V1B_N6_DIVERGENT_DEBATE_INVOCATION_SLOT_IDS.arbiter,
         functional_template: 'support_only_semantic',
         context_family: 'v1b_n6_topic_question_generation',
-        estimated_input_token_target: 36000,
+        estimated_input_token_target: 52000,
         estimated_output_token_budget: 4096,
         preserved_fact_kinds: [...V1B_N6_DIVERGENT_DEBATE_PRESERVED_FACT_KINDS],
         post_reuse_gates: [...V1B_N6_DIVERGENT_DEBATE_POST_RUNTIME_GATES],
