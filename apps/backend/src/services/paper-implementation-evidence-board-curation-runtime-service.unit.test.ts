@@ -533,3 +533,57 @@ function includesRef(refs: TopicSelectionFunctionalRef[], expected: TopicSelecti
 function hash(value: unknown): string {
   return sha256Text(stableStringify(value));
 }
+
+test('evidence-board curation runtime injects authoritative motive and assertion texts into LLM messages when motiveRepository is wired', async () => {
+  const repository = new InMemoryPaperImplementationRuntimeRepository();
+  const runtimeAdmission = new PaperImplementationRuntimeAdmissionService({
+    repository,
+    now: () => NOW,
+  });
+  const orchestrator = new StubEvidenceBoardCurationAgentOrchestrator();
+  const service = new PaperImplementationEvidenceBoardCurationRuntimeService({
+    projectRepository: projectRepositoryFixture(implementationProjectFixture()),
+    motiveRepository: {
+      findCoreMotiveVersionById: async () => ({
+        motive_contract: {
+          short_name: 'Condition compatibility motive',
+          motivation_claim: 'Adding condition compatibility improves fixed-budget qualification fidelity.',
+          current_solution_insufficiency: 'Existing selectors drop condition bindings under fixed budgets.',
+          unmet_or_failure_mechanism: 'Entity-only matching merges incompatible conditions.',
+          target_setting: 'Natural MuSiQue multi-hop qualification cases.',
+        },
+        claim_boundary: {
+          maximum_allowed_claim: 'Bounded improvement on audited natural MuSiQue cases.',
+          forbidden_overclaims: ['Universal improvement across all multi-hop QA'],
+        },
+      }) as never,
+      listAssertionsByVersion: async () => [
+        {
+          assertion_id: 'assertion_001',
+          assertion_type: 'problem_mechanism',
+          importance: 'required',
+          assertion_text: 'Entity-only multi-hop selection ignores verbatim condition bindings under fixed budgets.',
+          validation_requirements: { minimum_support_level: 'moderate' },
+          falsification: { refutation_condition: 'Entity-only matches condition-aware fidelity.' },
+        } as never,
+      ],
+    },
+    runtimeAdmission,
+    agentOrchestrator: orchestrator,
+    now: () => NOW,
+  });
+
+  const result = await service.runBindingGapCandidates(PROJECT_ID, providerRequest());
+  assert.equal(result.status, 'passed');
+  const userMessage = JSON.parse(orchestrator.calls[0]!.messages[1]!.content) as {
+    target_motive_context?: { short_name?: string };
+    target_assertion_contexts?: Array<{ assertion_id?: string; assertion_text?: string }>;
+  };
+  assert.equal(userMessage.target_motive_context?.short_name, 'Condition compatibility motive');
+  assert.equal(userMessage.target_assertion_contexts?.length, 1);
+  assert.equal(userMessage.target_assertion_contexts?.[0]?.assertion_id, 'assertion_001');
+  assert.match(
+    userMessage.target_assertion_contexts?.[0]?.assertion_text ?? '',
+    /verbatim condition bindings/,
+  );
+});

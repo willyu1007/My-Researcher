@@ -43,6 +43,7 @@ import type {
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-agent-invocation-contracts';
 
 import { AppError } from '../errors/app-error.js';
+import type { PaperImplementationMotiveRepository } from '../repositories/paper-implementation-motive.repository.js';
 import type { PaperImplementationRepository } from '../repositories/paper-implementation.repository.js';
 import {
   sha256Text,
@@ -96,11 +97,36 @@ export type PaperImplementationEvidenceBoardCurationAgentOrchestrator =
 
 interface RuntimeServiceOptions {
   projectRepository: PaperImplementationRepository;
+  motiveRepository?: Pick<
+    PaperImplementationMotiveRepository,
+    'findCoreMotiveVersionById' | 'listAssertionsByVersion'
+  > | null;
   runtimeAdmission: PaperImplementationRuntimeAdmissionService;
   agentOrchestrator: PaperImplementationEvidenceBoardCurationAgentOrchestrator;
   telemetryCollector?: PaperImplementationRuntimeTelemetryCollector | null;
   idFactory?: (prefix: string) => string;
   now?: () => string;
+}
+
+interface ResolvedMotiveAssertionContext {
+  target_motive_context: {
+    short_name: string;
+    motivation_claim: string;
+    current_solution_insufficiency: string;
+    unmet_or_failure_mechanism: string;
+    target_setting: string;
+    maximum_allowed_claim: string;
+    forbidden_overclaims: string[];
+  } | null;
+  target_assertion_contexts: Array<{
+    assertion_ref: TopicSelectionFunctionalRef;
+    assertion_id: string;
+    assertion_type: string;
+    importance: unknown;
+    assertion_text: string;
+    validation_requirements: unknown;
+    falsification: unknown;
+  }>;
 }
 
 interface SlotProfile {
@@ -259,6 +285,10 @@ const FORBIDDEN_PRIMARY_REF_TYPES = new Set([
 
 export class PaperImplementationEvidenceBoardCurationRuntimeService {
   private readonly projectRepository: PaperImplementationRepository;
+  private readonly motiveRepository: Pick<
+    PaperImplementationMotiveRepository,
+    'findCoreMotiveVersionById' | 'listAssertionsByVersion'
+  > | null;
   private readonly runtimeAdmission: PaperImplementationRuntimeAdmissionService;
   private readonly agentOrchestrator: PaperImplementationEvidenceBoardCurationAgentOrchestrator;
   private readonly telemetryCollector: PaperImplementationRuntimeTelemetryCollector | null;
@@ -267,6 +297,7 @@ export class PaperImplementationEvidenceBoardCurationRuntimeService {
 
   constructor(options: RuntimeServiceOptions) {
     this.projectRepository = options.projectRepository;
+    this.motiveRepository = options.motiveRepository ?? null;
     this.runtimeAdmission = options.runtimeAdmission;
     this.agentOrchestrator = options.agentOrchestrator;
     this.telemetryCollector = options.telemetryCollector ?? null;
@@ -409,13 +440,71 @@ export class PaperImplementationEvidenceBoardCurationRuntimeService {
     throw new AppError(500, 'INTERNAL_ERROR', 'Evidence-board curation runtime retry loop exhausted unexpectedly.');
   }
 
+  private async resolveMotiveAssertionContext(
+    implementationProjectId: string,
+    request: RunPaperImplementationEvidenceBoardCurationRuntimeRequest,
+  ): Promise<ResolvedMotiveAssertionContext | null> {
+    if (!this.motiveRepository) {
+      return null;
+    }
+    const versionId = request.target_core_motive_version_ref.ref_id;
+    const [version, assertions] = await Promise.all([
+      this.motiveRepository.findCoreMotiveVersionById(implementationProjectId, versionId).catch(() => null),
+      this.motiveRepository.listAssertionsByVersion(implementationProjectId, versionId).catch(() => []),
+    ]);
+    if (!version && assertions.length === 0) {
+      return null;
+    }
+    const assertionById = new Map(assertions.map((item) => [item.assertion_id, item]));
+    const targetAssertionContexts = request.target_assertion_refs
+      .map((assertionRef) => {
+        const assertion = assertionById.get(assertionRef.ref_id);
+        if (!assertion) {
+          return null;
+        }
+        return {
+          assertion_ref: assertionRef,
+          assertion_id: assertion.assertion_id,
+          assertion_type: assertion.assertion_type,
+          importance: assertion.importance,
+          assertion_text: assertion.assertion_text,
+          validation_requirements: assertion.validation_requirements,
+          falsification: assertion.falsification,
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+    return {
+      target_motive_context: version
+        ? {
+            short_name: version.motive_contract.short_name,
+            motivation_claim: version.motive_contract.motivation_claim,
+            current_solution_insufficiency: version.motive_contract.current_solution_insufficiency,
+            unmet_or_failure_mechanism: version.motive_contract.unmet_or_failure_mechanism,
+            target_setting: version.motive_contract.target_setting,
+            maximum_allowed_claim: version.claim_boundary.maximum_allowed_claim,
+            forbidden_overclaims: version.claim_boundary.forbidden_overclaims,
+          }
+        : null,
+      target_assertion_contexts: targetAssertionContexts,
+    };
+  }
+
   private async invokeRole(
     runtimeBase: RuntimeBase,
     request: RunPaperImplementationEvidenceBoardCurationRuntimeRequest,
     retryAttemptIndex: number,
   ): Promise<TopicSelectionAgentInvocationResult<PaperImplementationEvidenceBoardCurationRoleOutput>> {
     const output = this.fixtureOutputForMode(request);
-    const messages = this.roleMessages(runtimeBase, request);
+    const motiveContext = await this.resolveMotiveAssertionContext(
+      runtimeBase.implementationProjectId,
+      request,
+    );
+    const messages = this.roleMessages(
+      runtimeBase,
+      request,
+      request.source_context_packets ?? [],
+      motiveContext,
+    );
     const baseInvocationAttemptId = `${runtimeBase.runId}.${this.safeId(runtimeBase.profile.roleSlotId)}.call-1`;
     const invocationAttemptId = retryAttemptIndex === 0
       ? baseInvocationAttemptId
@@ -448,7 +537,7 @@ export class PaperImplementationEvidenceBoardCurationRuntimeService {
         title_card_id: runtimeBase.titleCardId,
       }],
       context_packet_hashes: [runtimeBase.sourceHashBundleHash],
-      runtime_token_budget: this.runtimeTokenBudget(runtimeBase, request, messages),
+      runtime_token_budget: this.runtimeTokenBudget(runtimeBase, request, messages, motiveContext),
       debate_extension: null,
       mocked_output: request.execution_mode === 'mocked_llm' && output
         ? {
@@ -1060,6 +1149,7 @@ export class PaperImplementationEvidenceBoardCurationRuntimeService {
     request: RunPaperImplementationEvidenceBoardCurationRuntimeRequest,
     packets: readonly PaperImplementationEvidenceBoardSourceContextPacket[]
       = request.source_context_packets ?? [],
+    motiveContext: ResolvedMotiveAssertionContext | null = null,
   ): Array<{ role: 'system' | 'user'; content: string }> {
     return [
       {
@@ -1075,9 +1165,15 @@ export class PaperImplementationEvidenceBoardCurationRuntimeService {
           target_ref: request.target_ref,
           target_motive_ref: request.target_motive_ref,
           target_core_motive_version_ref: request.target_core_motive_version_ref,
+          ...(motiveContext?.target_motive_context
+            ? { target_motive_context: motiveContext.target_motive_context }
+            : {}),
           target_board_ref: request.target_board_ref ?? null,
           target_board_hash: request.target_board_hash ?? null,
           target_assertion_refs: request.target_assertion_refs,
+          ...(motiveContext && motiveContext.target_assertion_contexts.length > 0
+            ? { target_assertion_contexts: motiveContext.target_assertion_contexts }
+            : {}),
           input_snapshot_ref: request.input_snapshot_ref,
           input_snapshot_hash: request.input_snapshot_hash,
           source_refs: request.source_refs,
@@ -1103,6 +1199,7 @@ export class PaperImplementationEvidenceBoardCurationRuntimeService {
     runtimeBase: RuntimeBase,
     request: RunPaperImplementationEvidenceBoardCurationRuntimeRequest,
     messages: Array<{ role: 'system' | 'user'; content: string }>,
+    motiveContext: ResolvedMotiveAssertionContext | null = null,
   ): TopicSelectionAgentRuntimeTokenBudgetInput {
     const extraPayloads = [{
       slot_id: runtimeBase.profile.slotId,
@@ -1118,7 +1215,7 @@ export class PaperImplementationEvidenceBoardCurationRuntimeService {
     // the degraded forms, so there is no second message template to drift.
     const compressionSelection = buildPaperImplementationCompressionAttempt({
       packets: request.source_context_packets ?? [],
-      buildMessages: (trimmedPackets) => this.roleMessages(runtimeBase, request, trimmedPackets),
+      buildMessages: (trimmedPackets) => this.roleMessages(runtimeBase, request, trimmedPackets, motiveContext),
       contextPolicyProfile: runtimeBase.contextPolicyProfile,
       schema: paperImplementationEvidenceBoardCurationRoleOutputSchema as unknown as Record<string, unknown>,
       extraPayloads,

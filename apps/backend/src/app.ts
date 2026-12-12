@@ -2321,6 +2321,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const paperImplementationEvidenceBoardCurationRuntimeService =
     new PaperImplementationEvidenceBoardCurationRuntimeService({
       projectRepository: paperImplementationRepository,
+      motiveRepository: paperImplementationMotiveRepository,
       runtimeAdmission: paperImplementationRuntimeAdmissionService,
       agentOrchestrator: paperImplementationEvidenceBoardCurationAgentOrchestratorService,
       telemetryCollector: paperImplementationRuntimeTelemetryService,
