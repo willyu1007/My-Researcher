@@ -1409,3 +1409,29 @@ test('R10-P1-2, R17-P1-1 & R18-P1-3: Evidence Board handoff reuses a replacement
     await fs.rm(tempRoot, { recursive: true, force: true });
   }
 });
+
+test('EvidenceBoard handoff resolves versionless evidence_unit refs from v1a-v1c while still rejecting explicit version mismatches', async () => {
+  const versionless = await makeHarness('passed', {
+    evidenceMapVersion: 'v3',
+    snapshotTransform: (snap) => {
+      snap.source_refs = snap.source_refs.map((item) =>
+        item.ref_type === 'evidence_unit' ? { ...item, version_id: null } : item,
+      );
+    },
+  });
+  const ok = await versionless.service.continue({ implementation_project_id: PROJECT_ID });
+  assert.equal(ok.status, 'created');
+  assert.equal(ok.semantic_stage, 'evidence_board_ready');
+
+  const mismatched = await makeHarness('passed', {
+    evidenceMapVersion: 'v3',
+    snapshotTransform: (snap) => {
+      snap.source_refs = snap.source_refs.map((item) =>
+        item.ref_type === 'evidence_unit' ? { ...item, version_id: 'v1' } : item,
+      );
+    },
+  });
+  const blocked = await mismatched.service.continue({ implementation_project_id: PROJECT_ID });
+  assert.equal(blocked.status, 'blocked');
+  assert.equal(blocked.blocker?.code, 'EVIDENCE_BOARD_SOURCE_EVIDENCE_UNRESOLVED');
+});

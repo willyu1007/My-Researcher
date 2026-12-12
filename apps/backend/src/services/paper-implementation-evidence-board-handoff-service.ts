@@ -487,7 +487,7 @@ export class PaperImplementationEvidenceBoardHandoffService {
         && unit.title_card_id === owner.snapshot.title_card_id
         && (unit.workspace_id ?? null) === workspaceId
         && ref.title_card_id === owner.snapshot.title_card_id
-        && ref.version_id === unit.evidence_map_version) ?? null)
+        && (ref.version_id == null || ref.version_id === unit.evidence_map_version)) ?? null)
       .filter((unit): unit is TopicSelectionEvidenceUnitRecord => unit !== null);
     if (selectedUnits.length !== selectedRefs.length) {
       return { blocker: {
