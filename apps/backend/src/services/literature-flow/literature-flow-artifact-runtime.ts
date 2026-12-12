@@ -778,59 +778,118 @@ export class LiteratureFlowArtifactRuntime {
         ])
       : [[], [], []];
 
-    const allocateStableIdentity = <T extends { id: string; createdAt: string }>(
+    // R12-P1-2 & T-160: Preserve existing section/paragraph/anchor IDs on reprocess (including
+    // when GROBID rotates random xml:id attributes or inserts teiHeader sec-abstract) via two-pass
+    // allocation: exact (parserId, checksum) match first, then content-checksum fallback.
+    const allocateStableIdentities = <
+      TExisting extends { id: string; createdAt: string },
+      TNext,
+    >(
       namespace: string,
-      existingRows: T[],
-      keyOfExisting: (row: T) => string,
-    ) => {
-      const existingByKey = new Map<string, T[]>();
+      existingRows: TExisting[],
+      nextRows: TNext[],
+      primaryKeyOfExisting: (row: TExisting) => string,
+      fallbackKeyOfExisting: (row: TExisting) => string | null,
+      primaryKeyOfNext: (row: TNext) => string,
+      fallbackKeyOfNext: (row: TNext) => string | null,
+    ): Array<{ id: string; createdAt: string }> => {
+      const existingByPrimary = new Map<string, TExisting[]>();
+      const existingByFallback = new Map<string, TExisting[]>();
       for (const row of existingRows) {
-        const key = keyOfExisting(row);
-        const bucket = existingByKey.get(key) ?? [];
-        bucket.push(row);
-        existingByKey.set(key, bucket);
+        const pk = primaryKeyOfExisting(row);
+        const pkBucket = existingByPrimary.get(pk) ?? [];
+        pkBucket.push(row);
+        existingByPrimary.set(pk, pkBucket);
+
+        const fk = fallbackKeyOfExisting(row);
+        if (fk) {
+          const fkBucket = existingByFallback.get(fk) ?? [];
+          fkBucket.push(row);
+          existingByFallback.set(fk, fkBucket);
+        }
       }
-      const keyOccurrences = new Map<string, number>();
+
+      const assigned = new Array<{ id: string; createdAt: string } | null>(nextRows.length).fill(null);
       const usedIds = new Set<string>();
-      return (key: string): { id: string; createdAt: string } => {
-        const bucket = existingByKey.get(key);
+
+      // Pass 1: exact (parserId, checksum) matches take precedence so they are never stolen.
+      for (let i = 0; i < nextRows.length; i += 1) {
+        const pk = primaryKeyOfNext(nextRows[i]!);
+        const bucket = existingByPrimary.get(pk);
         while (bucket && bucket.length > 0) {
           const match = bucket.shift()!;
           if (!usedIds.has(match.id)) {
             usedIds.add(match.id);
-            return { id: match.id, createdAt: match.createdAt };
+            assigned[i] = { id: match.id, createdAt: match.createdAt };
+            break;
           }
         }
-        let occ = keyOccurrences.get(key) ?? 0;
-        let candidate = deterministicFulltextUuid(`${namespace}:${documentId}:${key}:${occ}`);
+      }
+
+      // Pass 2: fallback to exact content checksum (survives GROBID random xml:id rotation),
+      // then deterministic UUID allocation for genuinely new rows.
+      const keyOccurrences = new Map<string, number>();
+      for (let i = 0; i < nextRows.length; i += 1) {
+        if (assigned[i]) continue;
+        const row = nextRows[i]!;
+        const fk = fallbackKeyOfNext(row);
+        if (fk) {
+          const bucket = existingByFallback.get(fk);
+          while (bucket && bucket.length > 0) {
+            const match = bucket.shift()!;
+            if (!usedIds.has(match.id)) {
+              usedIds.add(match.id);
+              assigned[i] = { id: match.id, createdAt: match.createdAt };
+              break;
+            }
+          }
+        }
+        if (assigned[i]) continue;
+        const seedKey = fk || primaryKeyOfNext(row);
+        let occ = keyOccurrences.get(seedKey) ?? 0;
+        let candidate = deterministicFulltextUuid(`${namespace}:${documentId}:${seedKey}:${occ}`);
         while (usedIds.has(candidate)) {
           occ += 1;
-          candidate = deterministicFulltextUuid(`${namespace}:${documentId}:${key}:${occ}`);
+          candidate = deterministicFulltextUuid(`${namespace}:${documentId}:${seedKey}:${occ}`);
         }
-        keyOccurrences.set(key, occ + 1);
+        keyOccurrences.set(seedKey, occ + 1);
         usedIds.add(candidate);
-        return { id: candidate, createdAt: now };
-      };
+        assigned[i] = { id: candidate, createdAt: now };
+      }
+
+      return assigned as Array<{ id: string; createdAt: string }>;
     };
 
-    const nextSectionIdentity = allocateStableIdentity(
+    const sectionIdentities = allocateStableIdentities(
       'fulltext_section',
       existingSections,
+      input.sections,
       (row) => `${row.sectionId}:${row.checksum}`,
+      (row) => row.checksum || null,
+      (row) => `${row.sectionId}:${row.checksum}`,
+      (row) => row.checksum || null,
     );
-    const nextParagraphIdentity = allocateStableIdentity(
+    const paragraphIdentities = allocateStableIdentities(
       'fulltext_paragraph',
       existingParagraphs,
+      input.paragraphs,
       (row) => `${row.paragraphId}:${row.checksum}`,
+      (row) => row.checksum || null,
+      (row) => `${row.paragraphId}:${row.checksum}`,
+      (row) => row.checksum || null,
     );
-    const nextAnchorIdentity = allocateStableIdentity(
+    const anchorIdentities = allocateStableIdentities(
       'fulltext_anchor',
       existingAnchors,
+      input.anchors,
       (row) => `${row.anchorId}:${row.checksum ?? ''}`,
+      (row) => row.checksum || null,
+      (row) => `${row.anchorId}:${row.checksum ?? ''}`,
+      (row) => row.checksum || null,
     );
 
-    const preparedSections = input.sections.map((section) => {
-      const identity = nextSectionIdentity(`${section.sectionId}:${section.checksum}`);
+    const preparedSections = input.sections.map((section, index) => {
+      const identity = sectionIdentities[index]!;
       return {
         ...section,
         id: identity.id,
@@ -839,8 +898,8 @@ export class LiteratureFlowArtifactRuntime {
         updatedAt: now,
       };
     });
-    const preparedParagraphs = input.paragraphs.map((paragraph) => {
-      const identity = nextParagraphIdentity(`${paragraph.paragraphId}:${paragraph.checksum}`);
+    const preparedParagraphs = input.paragraphs.map((paragraph, index) => {
+      const identity = paragraphIdentities[index]!;
       return {
         ...paragraph,
         id: identity.id,
@@ -849,8 +908,8 @@ export class LiteratureFlowArtifactRuntime {
         updatedAt: now,
       };
     });
-    const preparedAnchors = input.anchors.map((anchor) => {
-      const identity = nextAnchorIdentity(`${anchor.anchorId}:${anchor.checksum ?? ''}`);
+    const preparedAnchors = input.anchors.map((anchor, index) => {
+      const identity = anchorIdentities[index]!;
       return {
         ...anchor,
         id: identity.id,
