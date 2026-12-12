@@ -3974,7 +3974,7 @@ for (const execution_mode of ['codex_assisted', 'mocked_llm'] as const) {
 test('complete oversized native memory stops N8 before a model call without clipping its reason', async () => {
   const ctx = await seedHarnessV1aBundle();
   const { n7 } = await runReadyN7(ctx);
-  const reason = 'This recorded reason applies only to M1. '.repeat(2000) + 'The wider framework remains open.';
+  const reason = 'This recorded reason applies only to M1. '.repeat(6000) + 'The wider framework remains open.';
   await ctx.recheckRepository.createDecisionMemoryEntry({ decision_memory_entry_id: 'oversized-M1',
     title_card_id: TITLE_CARD_ID, source_stage: 'v1a', source_ref: ref('adjudication_result', 'M1'),
     target_scope_ref: ref('need_candidate', 'M1'), memory_type: 'rejection_reason', effect_policy: 'warn',
