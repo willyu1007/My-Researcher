@@ -925,7 +925,12 @@ export class PaperImplementationValidationCyclePlanningService {
     project: ImplementationProject,
     manifest: TraceManifest,
   ): TopicSelectionFunctionalRef {
-    return this.functionalRef('trace_manifest', manifest.trace_manifest_id, project.title_card_id);
+    return {
+      ref_type: 'trace_manifest',
+      ref_id: manifest.trace_manifest_id,
+      title_card_id: project.title_card_id,
+      version_id: null,
+    };
   }
 
   private async requireCompleteTraceManifest(

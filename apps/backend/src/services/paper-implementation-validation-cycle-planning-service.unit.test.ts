@@ -603,6 +603,10 @@ test('legacy completion is closed below HTTP while historical completed-cycle re
   const admitted = await service.admitValidationCycle(PROJECT_ID, cycle.validation_cycle_id, {
     trace_manifest_id: 'trace_manifest_legacy_completion_closed',
   });
+  assert.equal(admitted.trace_manifest_ref?.ref_type, 'trace_manifest');
+  assert.equal(admitted.trace_manifest_ref?.ref_id, 'trace_manifest_legacy_completion_closed');
+  assert.equal(admitted.trace_manifest_ref?.title_card_id, 'title_card_001');
+  assert.equal(admitted.trace_manifest_ref?.version_id, null);
   await assert.rejects(
     service.completeValidationCycle(PROJECT_ID, cycle.validation_cycle_id, {}),
     (error) => error instanceof AppError
