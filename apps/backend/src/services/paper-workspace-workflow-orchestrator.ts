@@ -2493,7 +2493,14 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       const frozen = {
         input_contract: 'V1aToV1bInputBundleFrozenRef@v1',
         snapshot_kind: 'v1a_valid_need_bundle',
-        source_refs: sourceRefs,
+        source_refs: [
+          makeRef(
+            'v1a_valid_need_bundle',
+            matchedBundle.v1b_input_bundle_id,
+            titleCardId,
+            matchedBundle.bundle_version,
+          ),
+        ],
         payload: {
           v1b_input_bundle_id: matchedBundle.v1b_input_bundle_id,
           v1a_bundle_ref: matchedBundleRef,
