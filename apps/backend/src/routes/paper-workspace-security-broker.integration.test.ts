@@ -915,4 +915,88 @@ describe('Paper Workspace Security, N7 Guard, Broker & Pipeline Core Guarantees'
     );
     assert.equal(calls, 0);
   });
+
+  it('revalidates snapshot inputs concurrently under large N7 reservation registries without lock timeout while still enforcing path overlap', async () => {
+    const root = await makeTempDir('t160-n7-reval-scale-');
+    const rtDir = path.join(root, 'runtime');
+    const snapDir = path.join(root, 'snapshot');
+    const srcDir = path.join(root, 'src');
+    const secretDir = path.join(root, 'protected');
+    await fs.mkdir(rtDir, { recursive: true });
+    await fs.mkdir(snapDir, { recursive: true });
+    await fs.mkdir(srcDir, { recursive: true });
+    await fs.mkdir(secretDir, { recursive: true });
+
+    const htmlFile = path.join(snapDir, 'index.html');
+    const jsFile = path.join(snapDir, 'index.js');
+    const cssFile = path.join(snapDir, 'index.css');
+    await fs.writeFile(htmlFile, '<!doctype html>', 'utf8');
+    await fs.writeFile(jsFile, 'console.log(1);', 'utf8');
+    await fs.writeFile(cssFile, 'body{color:#111}', 'utf8');
+
+    const protectedFile = path.join(secretDir, 'heldout.json');
+    await fs.writeFile(protectedFile, '{"secret":true}\n', 'utf8');
+
+    const historicalEntries = Array.from({ length: 1000 }, (_, i) => ({
+      ownerId: `n7_identity:${path.join(root, 'deleted-runs', `run-${i}`, 'heldout.json')}`,
+      kind: 'n7_protected',
+      canonicalPath: path.join(root, 'deleted-runs', `run-${i}`, 'heldout.json'),
+      fileId: `999999:${100000 + i}`,
+      updatedAt: '2026-11-24T00:00:00.000Z',
+    }));
+    historicalEntries.push({
+      ownerId: `n7_identity:${protectedFile}`,
+      kind: 'n7_protected',
+      canonicalPath: await fs.realpath(protectedFile),
+      fileId: '999999:999999',
+      updatedAt: '2026-12-12T00:00:00.000Z',
+    });
+    await fs.writeFile(
+      path.join(rtDir, 'path-reservations.json'),
+      JSON.stringify({ version: 1, entries: historicalEntries }, null, 2),
+      'utf8',
+    );
+
+    const safeInputs = Array.from({ length: 200 }, (_, i) => ({
+      canonicalPath: path.join(srcDir, `module-${i}.ts`),
+      fileId: `888888:${i}`,
+    }));
+    // Sibling prefix sharing basename prefix with protected file must NOT false-positive.
+    safeInputs.push({
+      canonicalPath: `${protectedFile}-sibling`,
+      fileId: '888888:9999',
+    });
+
+    const t0 = performance.now();
+    const results = await Promise.all(
+      [htmlFile, jsFile, cssFile].map((asset) =>
+        readUnprotectedFileWithInputRevalidation(asset, safeInputs, {
+          runtimeDir: rtDir,
+          lockTimeoutMs: 2500,
+        }),
+      ),
+    );
+    const elapsedMs = performance.now() - t0;
+    assert.equal(results.length, 3);
+    assert.equal(results[2]!.content.toString('utf8'), 'body{color:#111}');
+    assert.ok(elapsedMs < 2000, `Expected concurrent revalidation < 2000ms, got ${elapsedMs.toFixed(1)}ms`);
+
+    // Exact match, ancestor directory, and descendant path must still be denied.
+    for (const overlappingInputPath of [
+      protectedFile,
+      secretDir,
+      path.join(protectedFile, 'child'),
+    ]) {
+      await assert.rejects(
+        () =>
+          readUnprotectedFileWithInputRevalidation(
+            cssFile,
+            [...safeInputs, { canonicalPath: overlappingInputPath, fileId: '777777:1' }],
+            { runtimeDir: rtDir },
+          ),
+        (err: unknown) =>
+          err instanceof N7ProtectedAccessError && err.code === 'N7_PROTECTED_PATH_ACCESS_DENIED',
+      );
+    }
+  });
 });

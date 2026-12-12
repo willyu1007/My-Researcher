@@ -34,6 +34,7 @@ export interface N7GuardOptions extends LocalDataRootOptions {
   allowSymlink?: boolean;
   mode?: number;
   maxBytes?: number;
+  lockTimeoutMs?: number;
   enforcePrivateAcl?: boolean;
   privateAclOptions?: PrivateAclOptions;
 }

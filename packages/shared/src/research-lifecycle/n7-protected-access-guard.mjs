@@ -82,13 +82,22 @@ function normalizeForOverlapComparison(canonicalPath) {
     : trimmed;
 }
 
+const PATH_SEP_CODE = path.sep.charCodeAt(0);
+
+function isNormalizedAncestor(ancestor, descendant) {
+  if (!ancestor || descendant.length <= ancestor.length) return false;
+  if (ancestor.charCodeAt(ancestor.length - 1) === PATH_SEP_CODE) {
+    return descendant.startsWith(ancestor);
+  }
+  return (
+    descendant.charCodeAt(ancestor.length) === PATH_SEP_CODE
+    && descendant.startsWith(ancestor)
+  );
+}
+
 function pathsOverlapNormalized(normA, normB) {
   if (normA === normB) return true;
-  const relA = path.relative(normA, normB);
-  if (relA.length > 0 && !relA.startsWith('..') && !path.isAbsolute(relA)) return true;
-  const relB = path.relative(normB, normA);
-  if (relB.length > 0 && !relB.startsWith('..') && !path.isAbsolute(relB)) return true;
-  return false;
+  return isNormalizedAncestor(normA, normB) || isNormalizedAncestor(normB, normA);
 }
 
 export function pathsOverlap(pathA, pathB) {
@@ -1530,7 +1539,10 @@ export function readUnprotectedFileWithIdentitySync(filePath, options = {}) {
 
 async function readUnprotectedFileWithIdentityUnlocked(filePath, options = {}) {
   const resolved = path.resolve(String(filePath));
-  const { paths, fileIds } = loadN7ProtectedIdentitiesSync(options);
+  const { paths, fileIds } =
+    options._locksHeld && options._preloadedIdentities
+      ? options._preloadedIdentities
+      : loadN7ProtectedIdentitiesSync(options);
 
   let canonicalPath;
   try {
@@ -1671,11 +1683,21 @@ export async function readUnprotectedFileWithInputRevalidation(
   const sharedLockPath = path.join(runtimeDir, 'path-reservations.lock');
   const journalPath = resolveN7JournalPath(options);
   const journalLockPath = journalPath ? `${resolveN7IdentityRegistryPath(journalPath)}.lock` : null;
+  const lockOpts = typeof options.lockTimeoutMs === 'number' ? { timeoutMs: options.lockTimeoutMs } : undefined;
 
   const executeLocked = async (assertLocksAlive) => {
     assertLocksAlive();
-    const verified = await readUnprotectedFileWithIdentityUnlocked(filePath, options);
-    const { paths, fileIds } = loadN7ProtectedIdentitiesSync(options);
+    const identities = loadN7ProtectedIdentitiesSync(options);
+    const { paths, fileIds } = identities;
+    const verified = await readUnprotectedFileWithIdentityUnlocked(filePath, {
+      ...options,
+      _locksHeld: true,
+      _preloadedIdentities: identities,
+    });
+    const normalizedProtectedPaths = Array.from(paths, (protectedPath) => ({
+      protectedPath,
+      normProtected: normalizeForOverlapComparison(protectedPath),
+    }));
     for (const input of buildInputIdentities) {
       if (!input) continue;
       if (typeof input.fileId === 'string' && fileIds.has(input.fileId)) {
@@ -1686,8 +1708,16 @@ export async function readUnprotectedFileWithInputRevalidation(
         );
       }
       if (typeof input.canonicalPath === 'string') {
-        for (const protectedPath of paths) {
-          if (pathsOverlap(input.canonicalPath, protectedPath)) {
+        const resolvedInput = path.resolve(input.canonicalPath);
+        const normInputCanonical = normalizeForOverlapComparison(
+          normalizeCanonicalPath(resolvedInput),
+        );
+        const normInputResolved = normalizeForOverlapComparison(resolvedInput);
+        for (const { protectedPath, normProtected } of normalizedProtectedPaths) {
+          if (
+            pathsOverlapNormalized(normInputCanonical, normProtected)
+            || pathsOverlapNormalized(normInputResolved, normProtected)
+          ) {
             throw new N7ProtectedAccessError(
               'N7_PROTECTED_PATH_ACCESS_DENIED',
               `Snapshot serving denied: build input "${input.canonicalPath}" overlaps N7 protected path.`,
@@ -1707,15 +1737,18 @@ export async function readUnprotectedFileWithInputRevalidation(
 
   return withOsFileLock(sharedLockPath, async (sharedLease) => {
     if (journalLockPath && journalLockPath !== sharedLockPath) {
-      return withOsFileLock(journalLockPath, (journalLease) =>
-        executeLocked(() => {
-          sharedLease.assertAlive();
-          journalLease.assertAlive();
-        }),
+      return withOsFileLock(
+        journalLockPath,
+        (journalLease) =>
+          executeLocked(() => {
+            sharedLease.assertAlive();
+            journalLease.assertAlive();
+          }),
+        lockOpts,
       );
     }
     return executeLocked(() => sharedLease.assertAlive());
-  });
+  }, lockOpts);
 }
 
 /**
