@@ -69,12 +69,13 @@ class StubControlPlane {
     this.counter += 1;
     const record = {
       artifact_ref_id: `artifact_${this.counter}`,
+      stable_key: (input.stable_key as string | null | undefined) ?? null,
       artifact_kind: input.artifact_kind,
       storage_kind: 'inline',
       workflow_run_id: input.workflow_run_id ?? null,
       title_card_id: input.title_card_id ?? CARD,
       payload: input.payload ?? null,
-      checksum: input.payload ? sha256Text(stableStringify(input.payload)) : null,
+      checksum: (input.checksum as string | null | undefined) ?? (input.payload ? canonicalHash(input.payload) : null),
       created_at: `2026-06-12T00:00:${String(this.counter).padStart(2, '0')}.000Z`,
       created_by: 'system',
     } as unknown as TopicSelectionArtifactRefRecord;
@@ -834,4 +835,62 @@ test('W-15 O-2: an audited budget raise lifts the exhausted halt (and the halt n
   });
   const afterRaise = await coordinator.advanceUntilBlocked({ workflow_run_id: RUN, retry_node_id: N6, node_inputs: { [N6]: { draft_payload: { candidates: [] } } } });
   assert.equal(afterRaise.halt.reason, 'harness_loopback', 'the raised budget admits a third loopback attempt');
+});
+
+test('predictNextAttemptId advances past terminally failed codex_cli attempts without skipping interrupted or succeeded claims', async () => {
+  const { controlPlane, coordinator } = makeSubject();
+  const baseId = `node_attempt_${RUN}_assess_topic_value_v1`;
+  const recordClaim = async (stableKey: string, invocationAttemptId: string, identityHash: string) => {
+    const payload = {
+      schema_version: 'TopicSelectionCodexAttemptClaim@v1',
+      identity_hash: identityHash,
+      node_id: N8,
+      invocation_attempt_id: invocationAttemptId,
+      owner: 'owner-1',
+    };
+    await controlPlane.recordArtifactRef({
+      artifact_kind: 'diagnostic',
+      workflow_run_id: RUN,
+      stable_key: stableKey,
+      payload,
+      checksum: canonicalHash(payload),
+    });
+  };
+  const recordOutcome = async (stableKey: string, invocationAttemptId: string, identityHash: string, status: 'failed' | 'succeeded') => {
+    const payload = {
+      schema_version: 'TopicSelectionCodexAttemptOutcome@v1',
+      identity_hash: identityHash,
+      node_id: N8,
+      invocation_attempt_id: invocationAttemptId,
+      owner: 'owner-1',
+      outcome: { status, trace_events: [] },
+    };
+    await controlPlane.recordArtifactRef({
+      artifact_kind: 'diagnostic',
+      workflow_run_id: RUN,
+      stable_key: `${stableKey}:outcome`,
+      payload,
+      checksum: canonicalHash(payload),
+    });
+  };
+
+  // 1. Fresh node starts at _1.
+  let state = await coordinator.getRunState(RUN);
+  assert.equal(coordinator.predictNextAttemptId(state, N8), `${baseId}_1`);
+
+  // 2. Unfinished / interrupted claim on _1 must NOT skip _1 (preserves ambiguity fail-closed guard).
+  await recordClaim('codex-attempt:hash1', `${baseId}_1.n8_value_assessment_draft.runtime_draft`, 'id-hash-1');
+  state = await coordinator.getRunState(RUN);
+  assert.equal(coordinator.predictNextAttemptId(state, N8), `${baseId}_1`);
+
+  // 3. Once _1 terminates with outcome.status='failed', next attempt advances cleanly to _2.
+  await recordOutcome('codex-attempt:hash1', `${baseId}_1.n8_value_assessment_draft.runtime_draft`, 'id-hash-1', 'failed');
+  state = await coordinator.getRunState(RUN);
+  assert.equal(coordinator.predictNextAttemptId(state, N8), `${baseId}_2`);
+
+  // 4. A succeeded outcome on _2 without a harness trace stays on _2 so exact replay avoids double-spend.
+  await recordClaim('codex-attempt:hash2', `${baseId}_2.n8_value_assessment_draft.runtime_draft`, 'id-hash-2');
+  await recordOutcome('codex-attempt:hash2', `${baseId}_2.n8_value_assessment_draft.runtime_draft`, 'id-hash-2', 'succeeded');
+  state = await coordinator.getRunState(RUN);
+  assert.equal(coordinator.predictNextAttemptId(state, N8), `${baseId}_2`);
 });

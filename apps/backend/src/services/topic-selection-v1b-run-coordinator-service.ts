@@ -3,6 +3,7 @@ import type { TopicSelectionV1bWorkflowHarnessService } from './topic-selection-
 import { readTopicValueAssessmentDraft } from './topic-selection-value-admission.js';
 import { Ajv, type ValidateFunction } from 'ajv';
 import type {
+  TopicSelectionArtifactRefRecord,
   TopicSelectionFunctionalRef,
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
 import type {
@@ -316,6 +317,13 @@ export type TopicSelectionV1bRunNodeState = {
    * (all non-product runs, by the harness's product-gated emission).
    */
   latest_provisional_tripwire: TopicSelectionV1bRunNodeAttemptSnapshot | null;
+  /**
+   * When a codex_cli attempt terminated in failure (outcome.status='failed' or
+   * disposition='mark_failed_terminal') without landing a harness trace, advances
+   * nextAttemptId past that dead ordinal while never skipping interrupted/unresolved
+   * or succeeded claims.
+   */
+  next_attempt_ordinal?: number;
 };
 
 export type TopicSelectionV1bRunStateProjection = {
@@ -628,8 +636,9 @@ export class TopicSelectionV1bRunCoordinatorService {
   ) {}
 
   async getRunState(workflowRunId: string): Promise<TopicSelectionV1bRunStateProjection> {
-    const traces = await this.loadTraces(workflowRunId);
-    return this.applyQuestionCheckpointBarrier(this.project(workflowRunId, traces));
+    const artifacts = await this.deps.controlPlane.listArtifactRefsByWorkflowRunId(workflowRunId);
+    const traces = this.extractTraces(artifacts);
+    return this.applyQuestionCheckpointBarrier(this.project(workflowRunId, traces, artifacts));
   }
 
   /**
@@ -1306,6 +1315,10 @@ export class TopicSelectionV1bRunCoordinatorService {
 
   private async loadTraces(workflowRunId: string): Promise<TraceEntry[]> {
     const artifacts = await this.deps.controlPlane.listArtifactRefsByWorkflowRunId(workflowRunId);
+    return this.extractTraces(artifacts);
+  }
+
+  private extractTraces(artifacts: TopicSelectionArtifactRefRecord[]): TraceEntry[] {
     const traces: TraceEntry[] = [];
     for (const artifact of artifacts) {
       if (artifact.artifact_kind !== 'trace') {
@@ -1336,7 +1349,124 @@ export class TopicSelectionV1bRunCoordinatorService {
     return traces;
   }
 
-  private project(workflowRunId: string, traces: TraceEntry[]): TopicSelectionV1bRunStateProjection {
+  private shortNodeKey(nodeId: string): string {
+    return nodeId.split('.').slice(-2).join('_').replaceAll('-', '_');
+  }
+
+  private extractCodexAttemptOrdinal(
+    workflowRunId: string,
+    nodeId: string,
+    invocationAttemptId: string,
+  ): number | null {
+    const prefix = `node_attempt_${workflowRunId}_${this.shortNodeKey(nodeId)}_`;
+    if (!invocationAttemptId.startsWith(prefix)) {
+      return null;
+    }
+    const rest = invocationAttemptId.slice(prefix.length);
+    const dotIndex = rest.indexOf('.');
+    const token = dotIndex >= 0 ? rest.slice(0, dotIndex) : rest;
+    if (!/^[1-9]\d*$/u.test(token)) {
+      return null;
+    }
+    const ordinal = Number(token);
+    return Number.isSafeInteger(ordinal) ? ordinal : null;
+  }
+
+  private collectCodexAttemptOrdinalStates(
+    workflowRunId: string,
+    artifacts: TopicSelectionArtifactRefRecord[],
+  ): {
+    terminalFailed: Map<string, Set<number>>;
+    unresolved: Map<string, Set<number>>;
+  } {
+    const terminalFailed = new Map<string, Set<number>>();
+    const unresolved = new Map<string, Set<number>>();
+    const byStableKey = new Map<string, TopicSelectionArtifactRefRecord>();
+    for (const artifact of artifacts) {
+      if (typeof artifact.stable_key === 'string' && artifact.stable_key.length > 0) {
+        byStableKey.set(artifact.stable_key, artifact);
+      }
+    }
+    const addOrdinal = (map: Map<string, Set<number>>, nodeId: string, ordinal: number) => {
+      let set = map.get(nodeId);
+      if (!set) {
+        set = new Set<number>();
+        map.set(nodeId, set);
+      }
+      set.add(ordinal);
+    };
+
+    for (const artifact of artifacts) {
+      if (
+        artifact.artifact_kind !== 'diagnostic'
+        || !artifact.payload
+        || typeof artifact.stable_key !== 'string'
+        || !artifact.stable_key.startsWith('codex-attempt:')
+        || artifact.stable_key.endsWith(':outcome')
+        || artifact.stable_key.endsWith(':disposition')
+      ) {
+        continue;
+      }
+      const claimPayload = artifact.payload as Record<string, unknown>;
+      if (claimPayload.schema_version !== 'TopicSelectionCodexAttemptClaim@v1') {
+        continue;
+      }
+      const nodeId = typeof claimPayload.node_id === 'string' ? claimPayload.node_id : null;
+      const invocationAttemptId =
+        typeof claimPayload.invocation_attempt_id === 'string'
+          ? claimPayload.invocation_attempt_id
+          : null;
+      if (!nodeId || !invocationAttemptId) {
+        continue;
+      }
+      const ordinal = this.extractCodexAttemptOrdinal(workflowRunId, nodeId, invocationAttemptId);
+      if (ordinal == null) {
+        continue;
+      }
+
+      const outcomeArt = byStableKey.get(`${artifact.stable_key}:outcome`);
+      const outcomePayload = outcomeArt?.payload as Record<string, unknown> | null | undefined;
+      const hasValidOutcome = Boolean(
+        outcomeArt
+        && outcomeArt.artifact_kind === 'diagnostic'
+        && outcomePayload
+        && outcomeArt.checksum === canonicalHash(outcomePayload)
+        && outcomePayload.schema_version === 'TopicSelectionCodexAttemptOutcome@v1'
+        && outcomePayload.identity_hash === claimPayload.identity_hash,
+      );
+
+      const dispositionArt = byStableKey.get(`${artifact.stable_key}:disposition`);
+      const dispositionPayload = dispositionArt?.payload as Record<string, unknown> | null | undefined;
+      const hasValidDisposition = Boolean(
+        dispositionArt
+        && dispositionArt.artifact_kind === 'diagnostic'
+        && dispositionPayload
+        && dispositionArt.checksum === canonicalHash(dispositionPayload)
+        && dispositionPayload.schema_version === 'TopicSelectionCodexAttemptDisposition@v1'
+        && dispositionPayload.claim_stable_key === artifact.stable_key
+        && dispositionPayload.identity_hash === claimPayload.identity_hash,
+      );
+
+      if (!hasValidOutcome && !hasValidDisposition) {
+        addOrdinal(unresolved, nodeId, ordinal);
+        continue;
+      }
+      const outcomeStatus = hasValidOutcome
+        ? (outcomePayload?.outcome as { status?: unknown } | undefined)?.status
+        : null;
+      const disposition = hasValidDisposition ? dispositionPayload?.disposition : null;
+      if (outcomeStatus === 'failed' || disposition === 'mark_failed_terminal') {
+        addOrdinal(terminalFailed, nodeId, ordinal);
+      }
+    }
+    return { terminalFailed, unresolved };
+  }
+
+  private project(
+    workflowRunId: string,
+    traces: TraceEntry[],
+    artifacts: TopicSelectionArtifactRefRecord[] = [],
+  ): TopicSelectionV1bRunStateProjection {
     const nodes: TopicSelectionV1bRunNodeState[] = TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_NODE_POLICIES.map(
       (policy) => ({
         node_id: policy.node_id,
@@ -1416,6 +1546,22 @@ export class TopicSelectionV1bRunCoordinatorService {
     // The newest admitted transition owns the frontier. A loopback can re-admit an earlier node
     // after later-node authorities already exist; node-index ordering would incorrectly keep the
     // stale downstream node as the frontier and skip the required reassessment.
+    const codexOrdinalStates = this.collectCodexAttemptOrdinalStates(workflowRunId, artifacts);
+    for (const node of nodes) {
+      const failedOrdinals = codexOrdinalStates.terminalFailed.get(node.node_id);
+      if (!failedOrdinals || failedOrdinals.size === 0) {
+        continue;
+      }
+      const unresolvedOrdinals = codexOrdinalStates.unresolved.get(node.node_id);
+      let nextOrdinal = node.attempt_count + 1;
+      while (failedOrdinals.has(nextOrdinal) && !unresolvedOrdinals?.has(nextOrdinal)) {
+        nextOrdinal += 1;
+      }
+      if (nextOrdinal > node.attempt_count + 1) {
+        node.next_attempt_ordinal = nextOrdinal;
+      }
+    }
+
     let lastCompleted: TopicSelectionV1bRunNodeState | null = null;
     for (const node of nodes) {
       const admitted = node.latest_admitted;
@@ -2557,8 +2703,8 @@ export class TopicSelectionV1bRunCoordinatorService {
 
   private nextAttemptId(projection: TopicSelectionV1bRunStateProjection, nodeId: string): string {
     const node = projection.nodes.find((candidate) => candidate.node_id === nodeId);
-    const ordinal = (node?.attempt_count ?? 0) + 1;
-    const shortNode = nodeId.split('.').slice(-2).join('_').replaceAll('-', '_');
+    const ordinal = Math.max((node?.attempt_count ?? 0) + 1, node?.next_attempt_ordinal ?? 0);
+    const shortNode = this.shortNodeKey(nodeId);
     return `node_attempt_${projection.workflow_run_id}_${shortNode}_${ordinal}`;
   }
 
