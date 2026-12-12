@@ -337,3 +337,17 @@ test('CoreMotive handoff blocks before LLM when the accepted owner has no litera
   assert.equal(harness.proposalRuntime.providerCalls, 0);
   assert.deepEqual(await harness.motiveRepository.listMotiveIdentities('implementation_project_t140'), []);
 });
+
+test('CoreMotive handoff replay succeeds when repository returns assertions in reverse order (Postgres ordering)', async () => {
+  const harness = await makeHarness(true);
+  const command = { implementation_project_id: 'implementation_project_t140' };
+  const first = await harness.service.continue(command);
+  assert.equal(first.status, 'created');
+
+  const origList = harness.motiveRepository.listAssertionsByVersion.bind(harness.motiveRepository);
+  harness.motiveRepository.listAssertionsByVersion = async (...args) => [...(await origList(...args))].reverse();
+
+  const replay = await harness.service.continue(command);
+  assert.equal(replay.status, 'resumed');
+  assert.equal(replay.semantic_stage, 'core_motive_admitted');
+});

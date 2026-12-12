@@ -933,7 +933,6 @@ export class PaperImplementationEvidenceBoardHandoffService {
         'citation_candidate',
         citationCandidateId,
         owner.snapshot.title_card_id,
-        sourceHash,
       );
       const citationLinkTarget = this.ref(
         'core_motive_version',
@@ -1757,6 +1756,7 @@ export class PaperImplementationEvidenceBoardHandoffService {
       profile_id: PAPER_IMPLEMENTATION_EVIDENCE_BOARD_CURATION_PROFILE_ID,
       prompt_template_id: PAPER_IMPLEMENTATION_EVIDENCE_BOARD_CURATION_PROMPT_TEMPLATE_ID,
       prompt_template_version: PAPER_IMPLEMENTATION_EVIDENCE_BOARD_CURATION_PROMPT_TEMPLATE_VERSION,
+      curation_packet_ref_contract: 'unversioned_citation_target_v1',
     }));
   }
 

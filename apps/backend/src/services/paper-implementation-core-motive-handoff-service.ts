@@ -497,22 +497,26 @@ export class PaperImplementationCoreMotiveHandoffService {
       source_proposal_artifact_ref: version.source_proposal_artifact_ref,
       source_proposal_artifact_hash: version.source_proposal_artifact_hash,
     };
-    const expectedAssertionSemantics = request.assertions.map((assertion) => ({
-      assertion_id: assertion.assertion_id,
-      assertion_type: assertion.assertion_type,
-      assertion_text: assertion.assertion_text.trim(),
-      importance: assertion.importance,
-      validation_requirements: assertion.validation_requirements,
-      falsification: assertion.falsification,
-    }));
-    const actualAssertionSemantics = assertions.map((assertion) => ({
-      assertion_id: assertion.assertion_id,
-      assertion_type: assertion.assertion_type,
-      assertion_text: assertion.assertion_text,
-      importance: assertion.importance,
-      validation_requirements: assertion.validation_requirements,
-      falsification: assertion.falsification,
-    }));
+    const expectedAssertionSemantics = request.assertions
+      .map((assertion) => ({
+        assertion_id: assertion.assertion_id,
+        assertion_type: assertion.assertion_type,
+        assertion_text: assertion.assertion_text.trim(),
+        importance: assertion.importance,
+        validation_requirements: assertion.validation_requirements,
+        falsification: assertion.falsification,
+      }))
+      .sort((left, right) => (left.assertion_id ?? '').localeCompare(right.assertion_id ?? ''));
+    const actualAssertionSemantics = assertions
+      .map((assertion) => ({
+        assertion_id: assertion.assertion_id,
+        assertion_type: assertion.assertion_type,
+        assertion_text: assertion.assertion_text,
+        importance: assertion.importance,
+        validation_requirements: assertion.validation_requirements,
+        falsification: assertion.falsification,
+      }))
+      .sort((left, right) => (left.assertion_id ?? '').localeCompare(right.assertion_id ?? ''));
     const matches = stableStringify(actualVersionSemantics)
         === stableStringify(expectedVersionSemantics)
       && stableStringify(actualAssertionSemantics)

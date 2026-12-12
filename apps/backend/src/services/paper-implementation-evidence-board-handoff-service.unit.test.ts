@@ -1434,4 +1434,25 @@ test('EvidenceBoard handoff resolves versionless evidence_unit refs from v1a-v1c
   const blocked = await mismatched.service.continue({ implementation_project_id: PROJECT_ID });
   assert.equal(blocked.status, 'blocked');
   assert.equal(blocked.blocker?.code, 'EVIDENCE_BOARD_SOURCE_EVIDENCE_UNRESOLVED');
+
+  // Verify source_context_packets covered_citation_candidate_refs align with request citation_candidate_refs (no stray version_id drift).
+  assert.ok(ok.lineage.coordinator_run_id);
+  const createdRun = await versionless.coordinator.getCoordinatorRun();
+  const createdReq = createdRun.run.slot_request_payloads?.[
+    'evidence_board_curation.binding_gap_candidates'
+  ] as {
+    citation_candidate_refs?: Array<{ ref_type: string; ref_id: string; title_card_id?: string | null; version_id?: string | null }>;
+    source_context_packets?: Array<{
+      covered_citation_candidate_refs?: Array<{ ref_type: string; ref_id: string; title_card_id?: string | null; version_id?: string | null }>;
+    }>;
+  } | undefined;
+  assert.ok(createdReq?.citation_candidate_refs?.length);
+  const key = (r: { ref_type: string; ref_id: string; title_card_id?: string | null; version_id?: string | null }) =>
+    [r.ref_type, r.ref_id, r.title_card_id ?? '', r.version_id ?? ''].join(':');
+  const allowed = new Set(createdReq.citation_candidate_refs.map(key));
+  for (const packet of createdReq.source_context_packets ?? []) {
+    for (const refItem of packet.covered_citation_candidate_refs ?? []) {
+      assert.equal(allowed.has(key(refItem)), true, 'covered_citation_candidate_refs must match citation_candidate_refs refKey');
+    }
+  }
 });
