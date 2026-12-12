@@ -6,6 +6,7 @@ import type { LiteratureContentProcessingSettingsService } from './literature-co
 import { BackendLlmGateway, LlmGatewayError, normalizeOpenAiStructuredOutputSchema } from './llm-gateway.js';
 import type { LlmPricingTable } from './llm-pricing-table.js';
 import { PAPER_IMPLEMENTATION_RESULT_ANALYSIS_PROFILE_ID } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-runtime-contracts';
+import { coreMotiveBootstrapProposalSchema } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-contracts';
 import { topicSelectionValueAssessmentDraftV2Schema } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-value-assessment-contracts';
 import { TopicSelectionModelProfileRegistryService } from './topic-selection-model-profile-registry-service.js';
 
@@ -553,4 +554,37 @@ test('normalizeOpenAiStructuredOutputSchema rewrites oneOf to anyOf for OpenAI s
   assert.deepEqual(reviewItem?.anyOf?.[1]?.properties?.classification?.enum, ['deferred_spec']);
   assert.equal(reviewItem?.anyOf?.[1]?.properties?.classification?.type, 'string');
   assert.equal(reviewItem?.anyOf?.[1]?.properties?.deferred_item?.additionalProperties, false);
+});
+
+test('normalizeOpenAiStructuredOutputSchema strips contains/minProperties/maxProperties for OpenAI strict mode (CoreMotive bootstrap)', () => {
+  const normalized = normalizeOpenAiStructuredOutputSchema(
+    coreMotiveBootstrapProposalSchema,
+  ) as {
+    properties?: {
+      assertions?: {
+        type?: string;
+        contains?: unknown;
+        items?: { additionalProperties?: boolean };
+      };
+    };
+  };
+
+  const hasDisallowed = (node: unknown): boolean => {
+    if (Array.isArray(node)) {
+      return node.some(hasDisallowed);
+    }
+    if (!node || typeof node !== 'object') {
+      return false;
+    }
+    return Object.entries(node).some(
+      ([key, value]) =>
+        ['contains', 'minContains', 'maxContains', 'minProperties', 'maxProperties', 'oneOf', 'uniqueItems'].includes(key)
+        || hasDisallowed(value),
+    );
+  };
+
+  assert.equal(hasDisallowed(normalized), false);
+  assert.equal(normalized.properties?.assertions?.type, 'array');
+  assert.equal(normalized.properties?.assertions?.contains, undefined);
+  assert.equal(normalized.properties?.assertions?.items?.additionalProperties, false);
 });

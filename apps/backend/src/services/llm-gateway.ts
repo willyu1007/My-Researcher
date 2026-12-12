@@ -196,7 +196,14 @@ export function normalizeOpenAiStructuredOutputSchema(schema: unknown): unknown 
 
   const normalized: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(schema)) {
-    if (key === 'uniqueItems') {
+    if (
+      key === 'uniqueItems'
+      || key === 'contains'
+      || key === 'minContains'
+      || key === 'maxContains'
+      || key === 'minProperties'
+      || key === 'maxProperties'
+    ) {
       continue;
     }
     if (key === 'items' && isRecord(value) && Object.keys(value).length === 0 && schema.maxItems === 0) {
