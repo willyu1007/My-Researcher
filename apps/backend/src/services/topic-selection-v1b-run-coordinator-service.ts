@@ -1546,15 +1546,27 @@ export class TopicSelectionV1bRunCoordinatorService {
     // The newest admitted transition owns the frontier. A loopback can re-admit an earlier node
     // after later-node authorities already exist; node-index ordering would incorrectly keep the
     // stale downstream node as the frontier and skip the required reassessment.
+    const maxTraceOrdinalByNode = new Map<string, number>();
+    for (const trace of traces) {
+      const traceOrdinal = this.extractCodexAttemptOrdinal(
+        workflowRunId,
+        trace.node_id,
+        trace.node_attempt_id,
+      );
+      if (traceOrdinal != null) {
+        maxTraceOrdinalByNode.set(
+          trace.node_id,
+          Math.max(maxTraceOrdinalByNode.get(trace.node_id) ?? 0, traceOrdinal),
+        );
+      }
+    }
     const codexOrdinalStates = this.collectCodexAttemptOrdinalStates(workflowRunId, artifacts);
     for (const node of nodes) {
       const failedOrdinals = codexOrdinalStates.terminalFailed.get(node.node_id);
-      if (!failedOrdinals || failedOrdinals.size === 0) {
-        continue;
-      }
       const unresolvedOrdinals = codexOrdinalStates.unresolved.get(node.node_id);
-      let nextOrdinal = node.attempt_count + 1;
-      while (failedOrdinals.has(nextOrdinal) && !unresolvedOrdinals?.has(nextOrdinal)) {
+      const maxTraceOrdinal = maxTraceOrdinalByNode.get(node.node_id) ?? 0;
+      let nextOrdinal = Math.max(node.attempt_count, maxTraceOrdinal) + 1;
+      while (failedOrdinals?.has(nextOrdinal) && !unresolvedOrdinals?.has(nextOrdinal)) {
         nextOrdinal += 1;
       }
       if (nextOrdinal > node.attempt_count + 1) {

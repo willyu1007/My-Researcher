@@ -893,4 +893,20 @@ test('predictNextAttemptId advances past terminally failed codex_cli attempts wi
   await recordOutcome('codex-attempt:hash2', `${baseId}_2.n8_value_assessment_draft.runtime_draft`, 'id-hash-2', 'succeeded');
   state = await coordinator.getRunState(RUN);
   assert.equal(coordinator.predictNextAttemptId(state, N8), `${baseId}_2`);
+
+  // 5. Once _2 lands a blocked harness trace (attempt_count=1 while maxTraceOrdinal=2), next attempt advances to _3.
+  await controlPlane.recordArtifactRef({
+    artifact_kind: 'trace',
+    workflow_run_id: RUN,
+    payload: {
+      payload_schema: 'TopicSelectionV1bWorkflowHarnessTracePayload@v1',
+      node_id: N8,
+      node_attempt_id: `${baseId}_2`,
+      request: { node_id: N8, workflow_run_id: RUN, node_attempt_id: `${baseId}_2`, title_card_id: CARD },
+      result: { node_id: N8, workflow_run_id: RUN, node_attempt_id: `${baseId}_2`, gate_status: 'blocked', route_decision: 'blocked', blockers: [], warnings: [], hashes: {} },
+      created_at: '2026-06-12T00:01:00.000Z',
+    },
+  });
+  state = await coordinator.getRunState(RUN);
+  assert.equal(coordinator.predictNextAttemptId(state, N8), `${baseId}_3`);
 });
