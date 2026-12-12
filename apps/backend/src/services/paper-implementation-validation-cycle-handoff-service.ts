@@ -463,6 +463,7 @@ export class PaperImplementationValidationCycleHandoffService {
       motive_version: owner.version.core_motive_version_id,
       board: owner.board.board_version_id,
       payloads,
+      planning_prompt_contract: 'candidate_blocker_axis_v2',
     }));
     const expectedRequest: CreatePaperImplementationCoordinatorRunRequest = {
       coordinator_run_id: coordinatorRunId,
