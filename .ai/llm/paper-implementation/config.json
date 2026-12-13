@@ -4,7 +4,7 @@
       "provider": "openai",
       "model": "gpt-6.1-sol",
       "version": "model-route.v1",
-      "parameters": { "max_output_tokens": 8192, "service_tier": "default" },
+      "parameters": { "max_output_tokens": 24576, "service_tier": "default" },
       "tools": []
     },
     "openai-balanced": {

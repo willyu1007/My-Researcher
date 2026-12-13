@@ -273,9 +273,10 @@ test('paper2-musique-cycle1-audit@v1 template hashes, validates assets, and buil
     aggregate_checksum: dummyHash,
   };
   const intent: ExperimentPreparationIntent = {
-    schema_version: 'ExperimentPreparationIntent@v1',
     template_id: 'paper2-musique-cycle1-audit@v1',
     branch_key: 'paper2-musique-cycle1-audit-v1',
+    execution_intent: 'prepare_only',
+    assertion_refs: [{ ref_type: 'motive_assertion', ref_id: 'motive_assertion_1', version_id: 'cmv_1', title_card_id: 'tc_1' }],
     source: {
       kind: 'human_authored',
       design: {
