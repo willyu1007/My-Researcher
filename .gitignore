@@ -28,6 +28,9 @@ __pycache__/
 workloads/paper1-clef-tar-order-preservation/data/corpus/
 workloads/wing2-pmc-gate1ab/data/
 workloads/wing2-pmc-gate1ab/.run_cache/
+workloads/paper2-musique-cycle1-audit/data/
+workloads/paper2-musique-cycle1-audit/.run_cache/
+workloads/paper2-musique-cycle1-audit/.venv
 
 # OS
 .DS_Store

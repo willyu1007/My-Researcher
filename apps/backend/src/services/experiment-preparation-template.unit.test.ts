@@ -263,3 +263,57 @@ test('preparation surfaces permanent asset family-key collisions as non-retryabl
   const existingAfter = await repository.runInTransaction((tx) => tx.findAssetIdentity('DataPolicy', existingLogicalId));
   assert.equal(existingAfter?.asset_type === 'DataPolicy' && existingAfter.asset.data_policy_draft?.display_name, 'Legacy policy owner');
 });
+
+test('paper2-musique-cycle1-audit@v1 template hashes, validates assets, and builds two-cell local_process plan', () => {
+  const dummyHash = 'a'.repeat(64);
+  const manifest = {
+    manifest_version: 'v1' as const,
+    algorithm: 'sha256' as const,
+    entries: [{ path: 'manifest.json', byte_size: 16, checksum: dummyHash }],
+    aggregate_checksum: dummyHash,
+  };
+  const intent: ExperimentPreparationIntent = {
+    schema_version: 'ExperimentPreparationIntent@v1',
+    template_id: 'paper2-musique-cycle1-audit@v1',
+    branch_key: 'paper2-musique-cycle1-audit-v1',
+    source: {
+      kind: 'human_authored',
+      design: {
+        title: 'Paper 2 Cycle 1 MuSiQue Natural Qualification Audit',
+        objective: 'Execute Probe 1A + Probe 1B on dev_audit without accessing dev_sealed_eval.',
+        scientific_intent: 'Validate natural qualification eligibility, reliability, adequacy, and fixed-denominator readout.',
+      },
+    },
+    materials: {
+      code_relative_path: 'workloads/paper2-musique-cycle1-audit/code',
+      code_digest: `sha256:${dummyHash}`,
+      corpus_relative_path: 'workloads/paper2-musique-cycle1-audit/data/corpus',
+      corpus_checksum_manifest: manifest,
+      vocab_relative_path: 'workloads/paper2-musique-cycle1-audit/data/protocol',
+      vocab_checksum_manifest: manifest,
+      python_version: '3.12.6',
+      data_policy: {
+        schema_version: 'v1',
+        policy_key: 'paper2-musique-ccby-terms',
+        display_name: 'MuSiQue CC-BY-4.0 dev_audit only',
+        license_expression: 'CC-BY-4.0',
+        access_level: 'open',
+        source_terms_uri: 'https://huggingface.co/datasets/bdsaglam/musique',
+        redistribution_allowed: true,
+        commercial_use_allowed: true,
+        use_constraints: ['dev_audit only'],
+      },
+    },
+    resources: { execution_flavor: 'local-mps', timeout_seconds: 3600 },
+  };
+  const templateHash = preparationTemplateHash(intent.template_id);
+  assert.match(templateHash, /^sha256:[0-9a-f]{64}$/u);
+  if (intent.source.kind !== 'human_authored') throw new Error('expected human_authored');
+  const plan = preparationSemanticPlan(intent, intent.source.design);
+  assert.match(plan.hash, /^sha256:[0-9a-f]{64}$/u);
+  const admission = plan.graph.admission as { exact_cells: Array<{ cell_key: string }> };
+  assert.deepEqual(
+    admission.exact_cells.map((c) => c.cell_key),
+    ['fixed-denominator-qualification-readout', 'support-passage-proxy-control'],
+  );
+});

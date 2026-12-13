@@ -1,0 +1,65 @@
+{
+  "implementation_project_id": "${IMPLEMENTATION_PROJECT_ID}",
+  "hf_namespace": "${HF_NAMESPACE}",
+  "admission": {
+    "branch_key": "paper2-musique-cycle1-audit-v1",
+    "branch_frame": {
+      "frame_schema_version": "v1",
+      "display_name": "Paper 2 Cycle 1: MuSiQue Natural Qualification Stratum & Fixed-Denominator Readout Audit",
+      "scientific_intent": "Audit development-only natural MuSiQue qualification eligibility, dual-track blinded source-offset annotation reliability, prospective no-assumed-effect adequacy, cc1 history provenance, and fixed-denominator observable qualification failure detection vs naive support-passage membership proxy.",
+      "comparison_role": "primary",
+      "parent_branch_key": null
+    },
+    "work_order_revision": {
+      "work_order_schema_version": "v2",
+      "title": "Paper 2 Cycle 1: MuSiQue Natural Qualification Eligibility, Dual-Track Audit & Fixed-Denominator Readout",
+      "objective": "Execute 2 paired local_process audit cells (fixed-denominator-qualification-readout vs support-passage-proxy-control) strictly on the twin-safe 25% MuSiQue v1.0 dev_audit partition using local pinned Qwen2.5-7B-Instruct-4bit and deterministic span verification, sealing Probe 1A + Probe 1B artifacts without accessing dev_sealed_eval.",
+      "readiness_attestation_id": "${READINESS_ATTESTATION_ID}",
+      "readiness_attestation_hash": "${READINESS_ATTESTATION_HASH}",
+      "asset_dependencies": "${ASSET_DEPENDENCIES}",
+      "execution_bundle": "${EXECUTION_BUNDLE_REF}",
+      "resource_snapshot": {
+        "cpu_cores": 4,
+        "memory_mb": 16384,
+        "execution_flavor": "local-mps"
+      },
+      "run_policy": {
+        "max_attempts_per_cell": 1,
+        "timeout_seconds": 3600
+      }
+    },
+    "exact_cells": [
+      {
+        "cell_key": "fixed-denominator-qualification-readout",
+        "seed": 42,
+        "repeat_index": 0,
+        "parameters": [],
+        "required_result_contract": {
+          "metrics": [
+            {
+              "metric_definition": "${METRIC_REF}",
+              "required_cardinality": 1
+            }
+          ],
+          "artifacts": []
+        }
+      },
+      {
+        "cell_key": "support-passage-proxy-control",
+        "seed": 42,
+        "repeat_index": 0,
+        "parameters": [],
+        "required_result_contract": {
+          "metrics": [
+            {
+              "metric_definition": "${METRIC_REF}",
+              "required_cardinality": 1
+            }
+          ],
+          "artifacts": []
+        }
+      }
+    ],
+    "business_idempotency_key": "paper2-musique-cycle1-audit-admission-v1"
+  }
+}

@@ -1,0 +1,60 @@
+[
+  {
+    "asset_type": "Dataset",
+    "logical_id": "paper2-musique-dev-audit-corpus",
+    "draft_content": {
+      "schema_version": "v1",
+      "dataset_key": "paper2-musique-dev-audit-corpus-${CORPUS_KEY_TAG}",
+      "display_name": "Paper 2 MuSiQue v1.0 Twin-Safe Dev-Audit Corpus (1,198 Blinded Cases)",
+      "version_label": "paper2-musique-cycle1-v1",
+      "dataset_role": "corpus",
+      "source_identity": {
+        "source_name": "bdsaglam/musique@22873a405dd809893b22ada0b499299fb612d2df (musique_full_v1.0_dev.jsonl twin-safe 25% dev_audit)",
+        "source_revision": "${CORPUS_DIGEST}",
+        "source_uri": "local://${CORPUS_RELATIVE_PATH}"
+      },
+      "checksum_manifest": "${CORPUS_CHECKSUM_MANIFEST}",
+      "split_protocol": {
+        "protocol_version": "v1",
+        "splits": [
+          {
+            "ordinal": 1,
+            "split_key": "musique_dev_audit",
+            "split_role": "validation",
+            "source_selector": "Deterministic twin-grouped SHA-256 25% dev_audit split (1,198 rows); 75% dev_sealed_eval (3,636 rows) sealed and never accessed."
+          }
+        ]
+      },
+      "data_policy": "${PAPER_TWO_POLICY_REF}"
+    }
+  },
+  {
+    "asset_type": "Dataset",
+    "logical_id": "paper2-musique-cycle1-protocol-spec",
+    "draft_content": {
+      "schema_version": "v1",
+      "dataset_key": "paper2-musique-cycle1-protocol-${VOCAB_KEY_TAG}",
+      "display_name": "Paper 2 Cycle 1 Frozen Eligibility Rubric, Fixed-Denominator Readout Spec, Model Manifest & cc1 Audit",
+      "version_label": "paper2-musique-protocol-v1",
+      "dataset_role": "query_workload",
+      "source_identity": {
+        "source_name": "Paper 2 Cycle 1 Prospective Thresholds + Local MLX Qwen2.5-7B-Instruct-4bit Manifest + cc1 History Provenance Audit",
+        "source_revision": "${VOCAB_DIGEST}",
+        "source_uri": "local://${VOCAB_RELATIVE_PATH}"
+      },
+      "checksum_manifest": "${VOCAB_CHECKSUM_MANIFEST}",
+      "split_protocol": {
+        "protocol_version": "v1",
+        "splits": [
+          {
+            "ordinal": 1,
+            "split_key": "musique_dev_audit",
+            "split_role": "validation",
+            "source_selector": "Prospective numerical reliability/adequacy thresholds recorded before audit judgments, arm-independent eligibility rules, and frozen fixed-denominator readout equations."
+          }
+        ]
+      },
+      "data_policy": "${PAPER_TWO_POLICY_REF}"
+    }
+  }
+]

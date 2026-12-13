@@ -1,0 +1,12 @@
+{
+  "asset_type": "Benchmark",
+  "logical_id": "paper2-musique-cycle1-audit-v1",
+  "draft_content": {
+    "schema_version": "v1",
+    "benchmark_key": "paper2-musique-cycle1-audit-${CORPUS_KEY_TAG}-${VOCAB_KEY_TAG}",
+    "display_name": "Paper 2 Cycle 1 MuSiQue Natural Qualification Stratum & Fixed-Denominator Readout Audit",
+    "description": "Development-only natural qualification eligibility, dual-track blinded source-offset annotation reliability, prospective no-assumed-effect adequacy, and fixed-denominator readout vs support-passage-proxy audit on the twin-safe 25% MuSiQue v1.0 dev_audit partition.",
+    "corpus_dataset": "${CORPUS_DATASET_REF}",
+    "query_workload_dataset": "${VOCAB_DATASET_REF}"
+  }
+}

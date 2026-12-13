@@ -26,6 +26,7 @@ const diagnosticDirectory = fileURLToPath(new URL('../../../../workloads/hf-jobs
 const paper1Directory = fileURLToPath(new URL('../../../../workloads/paper1-clef-tar-order-preservation/authority/', import.meta.url));
 const paper1V2Directory = fileURLToPath(new URL('../../../../workloads/paper1-clef-tar-order-preservation/authority-v2/', import.meta.url));
 const wing2Directory = fileURLToPath(new URL('../../../../workloads/wing2-pmc-gate1ab/authority/', import.meta.url));
+const paper2Cycle1Directory = fileURLToPath(new URL('../../../../workloads/paper2-musique-cycle1-audit/authority/', import.meta.url));
 const preparationAssetFiles = [
   ['data-policies.json', ['AG_NEWS_POLICY_REF']], ['datasets.json', ['TRAINING_DATASET_REF', 'EVALUATION_DATASET_REF']],
   ['metric.json', ['METRIC_REF']], ['benchmark.json', ['BENCHMARK_REF']], ['protocol.json', ['PROTOCOL_REF']],
@@ -53,6 +54,12 @@ export function preparationAssetFilesFor(templateId: ExperimentPreparationIntent
       ['metric.json', ['METRIC_REF']], ['benchmark.json', ['BENCHMARK_REF']], ['protocol.json', ['PROTOCOL_REF']],
     ] as const;
   }
+  if (templateId === 'paper2-musique-cycle1-audit@v1') {
+    return [
+      ['data-policies.json', ['PAPER_TWO_POLICY_REF']], ['datasets.json', ['CORPUS_DATASET_REF', 'VOCAB_DATASET_REF']],
+      ['metric.json', ['METRIC_REF']], ['benchmark.json', ['BENCHMARK_REF']], ['protocol.json', ['PROTOCOL_REF']],
+    ] as const;
+  }
   throw new Error('Unsupported preparation template');
 }
 function templateDirectory(templateId: ExperimentPreparationIntent['template_id']) {
@@ -61,6 +68,7 @@ function templateDirectory(templateId: ExperimentPreparationIntent['template_id'
   if (templateId === 'paper1-clef-tar-order-preservation@v1') return paper1Directory;
   if (templateId === 'paper1-clef-tar-order-preservation@v2') return paper1V2Directory;
   if (templateId === 'wing2-pmc-gate1ab@v1') return wing2Directory;
+  if (templateId === 'paper2-musique-cycle1-audit@v1') return paper2Cycle1Directory;
   return diagnosticDirectory;
 }
 const ajv = new Ajv({ strict: false, allErrors: true, removeAdditional: false });
@@ -93,7 +101,9 @@ export function preparationTemplateHash(templateId: ExperimentPreparationIntent[
         ? 'paper1-clef-tar-preparation@v2'
         : templateId === 'wing2-pmc-gate1ab@v1'
           ? 'wing2-pmc-gate1ab-preparation@v1'
-          : 'hf-roundtrip-preparation@v1';
+          : templateId === 'paper2-musique-cycle1-audit@v1'
+            ? 'paper2-musique-cycle1-audit-preparation@v1'
+            : 'hf-roundtrip-preparation@v1';
   const extraFiles = templateId === 'hf-jobs-roundtrip-diagnostic@v1'
     ? ['../entrypoint.py', '../requirements.lock', '../fixtures/fixture.txt']
     : templateId === 'paper1-clef-tar-order-preservation@v1'
@@ -102,7 +112,9 @@ export function preparationTemplateHash(templateId: ExperimentPreparationIntent[
         ? ['../code-v2/entrypoint.py', '../requirements.lock']
         : templateId === 'wing2-pmc-gate1ab@v1'
           ? ['../code/entrypoint.py', '../code/run_wing2_pipeline.py', '../code/pmc_parser_and_hrel.py', '../code/shan_wang_ci.py', '../code/shan_wang_core.c', '../requirements.lock']
-          : [];
+          : templateId === 'paper2-musique-cycle1-audit@v1'
+            ? ['../code/entrypoint.py', '../code/audit_pipeline.py', '../code/run.sh', '../requirements.lock']
+            : [];
   return hashExperimentPreparation({
     mapper,
     files: [...preparationAssetFilesFor(templateId).map(([name]) => name), 'execution-bundle.json', 'work-order.json', ...extraFiles]
@@ -114,8 +126,13 @@ export function preparationTemplateBindings(intent: ExperimentPreparationIntent)
     intent.template_id === 'paper1-clef-tar-order-preservation@v1'
     || intent.template_id === 'paper1-clef-tar-order-preservation@v2'
     || intent.template_id === 'wing2-pmc-gate1ab@v1'
+    || intent.template_id === 'paper2-musique-cycle1-audit@v1'
   ) {
-    const lockRoot = intent.template_id === 'wing2-pmc-gate1ab@v1' ? wing2Directory : paper1Directory;
+    const lockRoot = intent.template_id === 'wing2-pmc-gate1ab@v1'
+      ? wing2Directory
+      : intent.template_id === 'paper2-musique-cycle1-audit@v1'
+        ? paper2Cycle1Directory
+        : paper1Directory;
     const lockBytes = readFileSync(`${lockRoot}../requirements.lock`);
     const lockDigest = `sha256:${createHash('sha256').update(lockBytes).digest('hex')}`;
     return {
@@ -134,7 +151,13 @@ export function preparationTemplateBindings(intent: ExperimentPreparationIntent)
             CORPUS_KEY_TAG: intent.materials.corpus_checksum_manifest.aggregate_checksum.slice(0, 12),
             VOCAB_KEY_TAG: intent.materials.vocab_checksum_manifest.aggregate_checksum.slice(0, 12),
           }
-        : { PAPER_ONE_LOCK_DIGEST: lockDigest }),
+        : intent.template_id === 'paper2-musique-cycle1-audit@v1'
+          ? {
+              PAPER_TWO_LOCK_DIGEST: lockDigest,
+              CORPUS_KEY_TAG: intent.materials.corpus_checksum_manifest.aggregate_checksum.slice(0, 12),
+              VOCAB_KEY_TAG: intent.materials.vocab_checksum_manifest.aggregate_checksum.slice(0, 12),
+            }
+          : { PAPER_ONE_LOCK_DIGEST: lockDigest }),
     };
   }
   const common = { CODE_COMMIT: intent.materials.code_commit, CODE_REPO_ID: intent.materials.code_repo_id, IMAGE_REF: intent.materials.image_ref };

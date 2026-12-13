@@ -1,0 +1,21 @@
+[
+  {
+    "asset_type": "DataPolicy",
+    "logical_id": "paper2-musique-ccby-terms",
+    "draft_content": {
+      "schema_version": "v1",
+      "policy_key": "paper2-musique-ccby-terms",
+      "display_name": "MuSiQue v1.0 Full Dev CC-BY 4.0 (Twin-Safe Dev-Audit Partition Only)",
+      "license_expression": "CC-BY-4.0",
+      "access_level": "open",
+      "source_terms_uri": "https://huggingface.co/datasets/bdsaglam/musique",
+      "redistribution_allowed": true,
+      "commercial_use_allowed": true,
+      "use_constraints": [
+        "Strictly limited to the twin-safe 25% dev_audit partition (1,198 rows) of MuSiQue v1.0 full dev; the 75% dev_sealed_eval partition (3,636 rows) is sealed and never accessed in Cycle 1.",
+        "Zero external commercial LLM API calls; local pinned MLX Qwen2.5-7B-Instruct-4bit and deterministic Python auditors only.",
+        "Support-passage labels (is_supporting) and answerable flags are quarantined from both independent blinded audit tracks and used only for the Cell 2 naive support-passage proxy control."
+      ]
+    }
+  }
+]

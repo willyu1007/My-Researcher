@@ -1250,7 +1250,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       isLocalProcessTemplate =
         receipt?.preview.intent.template_id === 'paper1-clef-tar-order-preservation@v1'
         || receipt?.preview.intent.template_id === 'paper1-clef-tar-order-preservation@v2'
-        || receipt?.preview.intent.template_id === 'wing2-pmc-gate1ab@v1';
+        || receipt?.preview.intent.template_id === 'wing2-pmc-gate1ab@v1'
+        || receipt?.preview.intent.template_id === 'paper2-musique-cycle1-audit@v1';
     }
     if (!isLocalProcessTemplate && await hasHostedConfirmatoryPlan(input.implementation_project_id, input.validation_cycle_id)) return false;
     return verifyHostedPreparationSource(

@@ -1,0 +1,82 @@
+{
+  "asset_type": "EvaluationProtocol",
+  "logical_id": "paper2-musique-cycle1-audit-v1",
+  "draft_content": {
+    "schema_version": "v2",
+    "protocol_key": "paper2-musique-cycle1-audit-v1-${CORPUS_KEY_TAG}-${VOCAB_KEY_TAG}",
+    "display_name": "Paper 2 Cycle 1 MuSiQue Natural Qualification & Fixed-Denominator Readout Audit Protocol",
+    "benchmark_dependency": "${BENCHMARK_REF}",
+    "metric_dependencies": [
+      "${METRIC_REF}"
+    ],
+    "required_rules": [
+      {
+        "rule_id": "paper2-cycle1-observable-error-detection",
+        "rule_type": "metric_contract@v1",
+        "metric_definition": "${METRIC_REF}",
+        "metric_key": "observable_qualification_error_detection_ppm",
+        "required_cardinality": 1,
+        "split_key": "musique_dev_audit",
+        "value_type": "number",
+        "unit": "ppm",
+        "finite_required": true
+      },
+      {
+        "rule_id": "paper2-cycle1-scientific-report-artifact",
+        "rule_type": "artifact_contract@v1",
+        "artifact_kind": "paper2_cycle1_scientific_report_json",
+        "file_name": "paper2_cycle1_scientific_report.json",
+        "required_cardinality": 1,
+        "content_hash_required": true,
+        "parser_binding": "scientific_result_parser@v1"
+      }
+    ],
+    "scientific_contract": {
+      "schema_version": "ExperimentFoundationScientificProtocol@v1",
+      "observation_slots": [
+        {
+          "observation_key": "paper2_observable_qual_error_detection_ppm",
+          "ordinal": 1,
+          "metric_key": "observable_qualification_error_detection_ppm",
+          "split_key": "musique_dev_audit",
+          "value_type": "number",
+          "unit": "ppm",
+          "statistic": {
+            "kind": "proportion"
+          },
+          "uncertainty": {
+            "kind": "none"
+          }
+        }
+      ],
+      "artifact_slots": [
+        {
+          "artifact_key": "paper2_cycle1_scientific_report",
+          "ordinal": 1,
+          "artifact_kind": "paper2_cycle1_scientific_report_json",
+          "required_rule_id": "paper2-cycle1-scientific-report-artifact"
+        }
+      ],
+      "comparison_rules": [
+        {
+          "comparison_key": "delta_readout_minus_support_proxy",
+          "ordinal": 1,
+          "left_cell_ordinal": 1,
+          "right_cell_ordinal": 2,
+          "observation_key": "paper2_observable_qual_error_detection_ppm",
+          "effect_kind": "absolute_difference",
+          "direction": "higher_is_support",
+          "support_min": 100000,
+          "contradiction_max": -50000,
+          "uncertainty_policy": {
+            "kind": "not_required_by_protocol"
+          }
+        }
+      ],
+      "primary_comparison_key": "delta_readout_minus_support_proxy",
+      "decision_if_positive": "Fixed-denominator qualification readout detects >= +10.0pp more observable natural qualification failures (missing required bindings and incompatible proposed bindings) than the naive support-passage membership proxy on dev_audit. Confirm reliability (pre-adjudication kappa, raw agreement, offset rate), prospective adequacy (projected eligible sealed eval count >= N_min), stress-test invariants, and cc1 provenance audit in the digest-bound scientific report before advancing to Cycle 2 preparation. This establishes measurement feasibility only, not selector effectiveness.",
+      "decision_if_negative": "Support-passage proxy outperformed or matched the frozen readout beyond contradiction threshold; do not advance to Cycle 2 under this readout specification.",
+      "decision_if_inconclusive": "Observable detection gap within [-5.0pp, +10.0pp]; inspect rubric agreement, exclusion rates, and fixed-denominator stress tests before revising the Cycle 1 specification."
+    }
+  }
+}

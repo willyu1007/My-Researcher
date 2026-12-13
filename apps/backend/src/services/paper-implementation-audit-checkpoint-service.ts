@@ -71,6 +71,7 @@ export function computeExpectedCp1InputManifest(
     intent.template_id === 'paper1-clef-tar-order-preservation@v1'
     || intent.template_id === 'paper1-clef-tar-order-preservation@v2'
     || intent.template_id === 'wing2-pmc-gate1ab@v1'
+    || intent.template_id === 'paper2-musique-cycle1-audit@v1'
   ) {
     const corpusDigest = normalizeSha256(String(bindings.CORPUS_DIGEST));
     const vocabDigest = normalizeSha256(String(bindings.VOCAB_DIGEST));
