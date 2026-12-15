@@ -35,6 +35,8 @@
 | Phase 2 on-demand knowledge retrieval surface | A: Persist read-only `knowledge-bundle.json` + compiled `.bib` in workspace artifacts, inject a concise claim-ceiling/risk/numeric digest into prompts, and provide a deterministic read-only `query-knowledge` CLI/service tool (deferring live backend MCP server hosting to Phase 3); B: Launch a standalone MCP server process in Phase 2 | **Option A**: compiled read-only bundle + prompt digest + deterministic `query-knowledge` service/CLI in Phase 2; live backend MCP exposure in Phase 3 | decided | Researcher | User confirmation 2026-12-11 | Keeps Phase 2 self-contained, auditable, and read-only across all CLI runners (`codex`, `claude`, `gemini`) |
 | Phase 3 desktop UI integration surface | A: Full-surface `PaperWritingToolView` launched from Paper Workspace's Writing stage (matching `ExperimentFoundationToolView` & `AdvancedLiteratureToolView` in `App.tsx`) plus a compact status/launch card inside `ExperimentAndWritingCards.tsx`; B: Squeeze all multi-round review traces, claim ledger, knowledge query, and gate outputs into the narrow right floating drawer | **Option A**: calm full-surface `PaperWritingToolView` launched from Paper Workspace + compact inline Writing stage summary card, preceded by a standalone HTML mock at `~/Desktop/html-communication/paper-writing-workbench/` for user approval | decided | Researcher | User confirmation 2026-12-11 | Preserves `docs/context/ui/current-state-alignment.md` single-shell discipline while giving dense multi-round review traces & escalation decisions clean visual hierarchy |
 | Phase 3 Prisma persistence & binary artifact split | A: 5 normalized Prisma models (`PaperWritingProject`, `PaperWritingKnowledgeBundle`, `PaperWritingReviewRound`, `PaperWritingTraceArtifact`, `PaperWritingEscalation`, all index/FK names `<=63B` pinned via `map:`) while large compiled PDFs and rendered page PNGs stay on local disk referenced by path + SHA-256; B: Store PDFs/PNGs as bytea blobs in Postgres | **Option A**: structured metadata/rounds/dispositions/traces/escalations in Postgres + binary PDF/PNG build outputs on local disk with SHA-256 provenance | decided | Researcher | User confirmation 2026-12-11 | Keeps Postgres lean, passes `pnpm ci:prisma-drift` & `pnpm db:context:check`, and matches existing `PaperWorkspaceFileDiffSnapshot` conventions |
+| P516 Cycle 1 interpretation | Select the pending interpretation or revisit measurement | Keep the topic and defer closure. Isolated model reviews are allowed for development. | decided | Researcher | Explicit deferral and later permission for model review and a bounded ten-hour exploration | The exploration ended on 2026-12-15. Scientific sign-off remains with the researcher. |
+| P516 evidence for the next step | Assess reference selection on fresh material before estimating method effects | Compare three response formats on the same frozen reader and new disjoint units, subject to availability. See `supply-pilot/next-design.md`. | proposed | Researcher | Pending alignment on scope, material and scoring | Keep the eight natural comparisons open. Existing variants remain development data. |
 
 ### Assumptions
 
@@ -149,25 +151,25 @@
 - Verification: `phase3-desktop-ui-mock-conformance` (passed), `phase3-desktop-workbench-e2e` (passed). **Phase 3B closed (2026-12-12)**.
 - Recovery: Isolated `paper-writing/` renderer directory and additive route/entry hooks; revert cleanly with zero impact on existing Paper Workspace flows.
 
-### Phase 4 — Full-Lifecycle Dogfooding Validation on Paper 2 (provisional)
+### Phase 4 — Full-Lifecycle Dogfooding Validation on Paper 2
 - Outcome: End-to-end operational validation by running Paper 2 cleanly from `topic-selection` through `paper-implementation` into `paper-writing` and multi-round heterogeneous review, feeding real-flow findings back to harden the module.
 - Approach: Execute Paper 2 through the full `My-Researcher` lifecycle rather than extracting from the PhD opening proposal; verify upstream knowledge reuse, autonomous multi-round panel convergence, minimal human stops, and publication-grade LaTeX + anonymous supplement output.
 - Planned changes:
-  1. Run Paper 2 through full `My-Researcher` lifecycle intake into `paper-writing`.
+  1. Resume from the existing P516 Cycle 1 interpretation review. Align the evidence plan with the researcher. Continue to the writing intake once Paper Implementation issues its verified delivery.
   2. Record real-flow quality, latency, escalation, and provenance findings and resolve blocking defects.
 - Affected boundaries / entry points: Full lifecycle handoff (`topic-selection` -> `paper-implementation` -> `paper-writing`).
-- Dependencies: Phase 3 closure (or Phase 2 closure if Paper 2 starts early on the CLI core before UI finishes).
+- Dependencies: Phase 3B closed. Upstream scientific review and numeric delivery remain with Paper Implementation. The live multi-family check requires a second authenticated CLI family.
 - Exit criteria: Paper 2 completes at least one full multi-round writing-and-review cycle using genuine upstream `My-Researcher` knowledge with verified provenance and zero blind-review leaks.
 - Verification: `phase4-paper2-full-lifecycle-dogfood`, `phase4-live-multi-family-authenticated-smoke`.
 - Recovery: Paper 2 manuscript files remain versioned independently so module adjustments never endanger paper content.
 
 ## Kickoff gate
 
-- Status: ready
+- Status: pending
 - Authorized boundary: through phase 3b
-- [x] Decisions: user confirmed all Phase 1–3 decisions and approved the de-noised v2 standalone HTML mock for Phase 3B (2026-12-12).
+- [ ] Decisions: the researcher deferred the Cycle 1 interpretation. Confirm the next evidence plan separately from that review.
 - [x] Design: Phase 1–3 settled design (CLI core, upstream knowledge compiler, Prisma persistence, HTTP API, Electron IPC allowlist, and calm 2-column desktop workbench) is recorded in `02-architecture.md`.
-- [x] Route: Phases 1, 2, 3A, and 3B are closed; Phase 4 (Paper 2 full-lifecycle dogfooding) remains `(provisional)` pending user kickoff.
+- [ ] Route: Phases 1–3B are closed. The upstream development pilot exposed scarce natural cases and unreliable reference selection. Reconcile these limits before starting a fresh comparison or advancing to writing.
 - [x] Verification: All Phase 1–3 verification items have passed; remaining Phase 4 verification items (`phase4-paper2-full-lifecycle-dogfood`, `phase4-live-multi-family-authenticated-smoke`) are scheduled in `verification.md`.
 
 ## Risks and recovery

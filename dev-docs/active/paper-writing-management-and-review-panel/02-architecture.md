@@ -2,7 +2,7 @@
 
 ## Context and current state
 
-In `My-Researcher` today, the research lifecycle ends at an immutable numeric handoff rather than manuscript authoring or peer-review simulation:
+The writing and review module consumes an immutable numeric handoff from upstream research services.
 - `literature-processing` owns managed literature ingestion, fulltext preprocessing, chunk embeddings, and retrieval.
 - `topic-selection` (`T-150`, `T-153`) owns retrieval-native Debate (`debate-retrieval-request`), linked multi-round carry-over (`delta_hash`, `prior_role_artifact_hashes`), `TopicSelectionBoundedDebateCoreService` (append-only role turns, parallel fan-out `DivergentDebateLoopResult`, `loop_transcript_hash`), and the `F-003` product-driven `codex_cli` execution line (`TopicSelectionCodexCliRunnerService`: isolated `CODEX_HOME`, non-throwing `RunOutcome`, observed `runner_version`, scoped MCP handles, full trace provenance).
 - `paper-implementation` (`T-156`, `T-159`) owns motive evidence boards, validation cycles, sealed scientific observations, negative-result reviews, `paper-implementation-trace-debate-semantics.ts` (1-to-1 finding-to-disposition coverage, non-empty evidence refs for `resolved`/`rebutted`, single shared evaluator across runtime and admission), `paper-implementation-debate-policy.ts` (deterministic tier upgrade when skeptic findings exist), and `PaperImplementationWritingDeliveryService` (`ScientificWritingDelivery`), which projects immutable numeric rows without generating prose, LaTeX, figures, or review cycles.
@@ -79,3 +79,8 @@ Phase 1 defines and AJV-validates the following core contracts in `packages/shar
     - Follows the sole-primary-shell `PaperWorkspaceShell` architecture: mounts a calm `PaperWritingEntryCard` inside Paper Workspace whenever Writing is reached or a writing project is linked, adds a quick sidebar menu entry, and opens a full-surface, de-noised 2-column `PaperWritingToolView` registered in `apps/desktop/src/renderer/App.tsx`.
     - Allowlists `/paper-writing/` in Electron main `desktop:governance-request` IPC (`apps/desktop/src/main/main.ts`) and strictly read-only GET patterns in `packages/shared/src/research-lifecycle/loopback-authority.mjs`.
     - Consumes exclusively `ui/styles/ui.css` (`tokens.css`, `contract.css`, `paper-workspace.css` `--pw-*` tokens) with zero inline styles, zero raw hex colors, and zero leaked engineering/runtime jargon on user-facing surfaces.
+
+### Phase 4 Paper 2 evidence boundaries
+
+12. **Scientific authority**. Resolve the project, cycle and experiment branch together. Paper Implementation's scoped `scientific-state` and cycle `available-actions` supply the review state and candidate identity. Use `experiment-lineage` for the admitted revision, run and attempts. A cycle summary alone cannot establish whether execution took place. Only a reviewed `ScientificWritingDelivery` / `WritingEntryPacket` can supply verified numbers to the upstream writing path.
+13. **Development evidence**. The local P516 archive at `~/Desktop/phd-compositional-evidence/paper2/development/` separates retrospective scoring (`fact-review/`), preparation snapshots (`foundation-v2/`), and the supply pilot (`supply-pilot/README.md`, `checks/` and `proof/`). Each points to its own inputs and denominators. Keep model judgments, disconnected CPU fits, controlled variants and draft PDFs outside the formal run ledger. Isolated sessions of a single model family count as development reviews only.

@@ -5,8 +5,8 @@ Build a formal CS top-conference English LaTeX paper writing management and cros
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 3B closed — Prisma persistence, backend `/paper-writing/**` HTTP API, and calm de-noised desktop Paper Writing & Multi-Round Review Workbench delivered and E2E-verified on shipping Electron build (Phases 1–3 closed)
-- Next step: Begin Phase 4 (full-lifecycle Paper 2 dogfooding from Topic Selection through Paper Implementation into Paper Writing) when ready; optionally apply the Phase 3A Prisma migration to local `my_researcher_dev` via `pnpm db:dev:migrate` and complete local Gemini/Claude CLI OAuth login for `phase4-live-multi-family-authenticated-smoke`.
+- Current phase: Phase 4 upstream validation — Paper 2 (P516) reached Paper Implementation, Cycle 1 data feasibility. Phases 1–3B closed. The writing handoff and both Phase 4 checks remain open.
+- Next step: Reconcile the original measurement limits with the researcher before any disposition of proposal `a5e6bd69`. Separately align the proposed fresh development comparison in `supply-pilot/next-design.md`. The researcher deferred closure.
 - Blocker: none
 
 ## Done when
