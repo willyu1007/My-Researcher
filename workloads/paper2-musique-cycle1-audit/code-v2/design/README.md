@@ -1,0 +1,20 @@
+# P516 · Development feasibility tools under review
+
+The current inputs are the pinned, answer-free audit split and historical opaque IDs from `../sample.py`. These tools do not issue packets, choose a new sample, request a model, contact a reader, alter a score in Q2.0 or authorize an experiment. The two proposed allocations use only question cues to form strata. All returned summaries of the pool are aggregated.
+
+Use Python 3.12.6 with NumPy 2.3.4 from this directory. The counts and integer probability checks also work without external inference libraries.
+
+```sh
+python3 -B -m unittest discover -s tests
+python3 -B frame.py
+python3 -B planning.py
+python3 -B verify_design.py
+```
+
+- `frame.py` reconstructs the two prior exclusion waves. It checks paired templates, actual source counts, shared subquestions, text overlap, connected components, incidence cycle ranks and proper coloring. The exact source key is (title, body). The maximum occurrence certifies a clique. A separate pass checks color disjointness. No implication about the identity of scoring errors follows.
+- `planning.Design` takes two stratum sizes and two fixed sample sizes. Independent simple random samples of questions without replacement yield a convolution of hypergeometrics. For a given total K, maximize each tail over all possible allocations. Invert with rational thresholds. The worst lower tail decreases with K because any allocation of K+1 can be coupled to a smaller allocation by deleting one success. `verify_design.py` enumerates the actual noncoverage for every allocation and provides the full lookup tables. Labor and effect-precision scenarios are for planning, with no assumed positive effect.
+- `screening.summarize` takes two strata of adjudicated pairs of Q, N or U. U denotes possible qualification requiring sensitivity analysis. Operationally missing rows must be resolved outside the function. The interval covers the number of pairs with at least one qualifying context in the fixed frame. Expansion ranges are point estimates across possible labels. `screening.paired` takes two strata of pairs of pre-scored contexts. Only pre-excluded contexts may be None. Other entries contain both column scores. A missing qualifying output scores zero. Replicates keep both sides and both columns together. The finite-population rescaling preserves the usual linearized variance on totals, with a diagnostic percentile range for the ratio. It does not establish rare-denominator coverage.
+- `bindings.py` grades already qualified rows and complete controls separately. Each group has an ordered step index and a list each of accepted and incompatible bundles. A bundle fixes an exact value occurrence and arrays of subject, relation and scope pins. Spans are [source, field, start, end, literal], using half-open Unicode code-point offsets. Each pin must lie inside an exact selected excerpt. Different bundles cannot be spliced together. The scorer verifies structure only. `bridge.compare_rules` takes independent references with pins and their original excerpts. It compares the same assertion with Q2.0 containment and typed pins without changing the input. Malformed submissions remain penalized, and a missing faithful projection is reported.
+- `reference_range.paired_range` computes extrema across admissible joint reference states. A positive weight belongs to a question, both columns must share a reference, both sides may be coupled, and different questions vary independently. Enumerate coherent global policies outside this function. A state has an entry per context, either a pair of scores or None for exclusion. Prefer exact fractions. A zero denominator is flagged separately. The bounds are sharp for the supplied states and do not describe a confidence interval.
+
+The live research gates, original split restrictions and human adjudication responsibilities remain in force. All test facts are fictitious except the aggregate replay of the published two-column development sensitivity table.
