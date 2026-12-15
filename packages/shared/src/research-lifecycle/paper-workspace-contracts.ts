@@ -438,7 +438,7 @@ export interface PaperWorkspaceExperimentProjection {
     preparation_id: string;
     branch_key: string;
     template_id: string;
-    source_kind?: 'human_authored' | 'admitted_experiment_design';
+    source_kind?: import('./paper-implementation-experiment-preparation-contracts.js').ExperimentPreparationIntent['source']['kind'];
     execution_intent: 'prepare_only' | 'run_when_ready';
     preview_hash: string;
     source_hash: string;

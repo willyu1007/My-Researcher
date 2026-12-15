@@ -1,0 +1,65 @@
+{
+  "implementation_project_id": "${IMPLEMENTATION_PROJECT_ID}",
+  "hf_namespace": "${HF_NAMESPACE}",
+  "admission": {
+    "branch_key": "paper2-musique-cycle1-audit-main",
+    "branch_frame": {
+      "frame_schema_version": "v1",
+      "display_name": "Paper 2 development scoring replay",
+      "scientific_intent": "Retain the original qualification and measurement question from the completed preparation.",
+      "comparison_role": "primary",
+      "parent_branch_key": null
+    },
+    "work_order_revision": {
+      "work_order_schema_version": "v2",
+      "title": "Paper 2 development scoring replay",
+      "objective": "Replay guarded and archived exact scoring on the same 18 fixed step positions in 9 drafts from 2 strict Q contexts. Show h and h+2 separately, keep 17 complete-only contexts diagnostic, verify return certificates and retain the prospective hold. No method-effect inference or new evaluation.",
+      "readiness_attestation_id": "${READINESS_ATTESTATION_ID}",
+      "readiness_attestation_hash": "${READINESS_ATTESTATION_HASH}",
+      "asset_dependencies": "${ASSET_DEPENDENCIES}",
+      "execution_bundle": "${EXECUTION_BUNDLE_REF}",
+      "resource_snapshot": {
+        "cpu_cores": 2,
+        "memory_mb": 16384,
+        "execution_flavor": "local-cpu"
+      },
+      "run_policy": {
+        "max_attempts_per_cell": 1,
+        "timeout_seconds": 600
+      }
+    },
+    "exact_cells": [
+      {
+        "cell_key": "guarded-review",
+        "seed": 42,
+        "repeat_index": 0,
+        "parameters": [],
+        "required_result_contract": {
+          "metrics": [
+            {
+              "metric_definition": "${METRIC_REF}",
+              "required_cardinality": 1
+            }
+          ],
+          "artifacts": []
+        }
+      },
+      {
+        "cell_key": "legacy-exact",
+        "seed": 42,
+        "repeat_index": 0,
+        "parameters": [],
+        "required_result_contract": {
+          "metrics": [
+            {
+              "metric_definition": "${METRIC_REF}",
+              "required_cardinality": 1
+            }
+          ],
+          "artifacts": []
+        }
+      }
+    ],
+    "business_idempotency_key": "paper2-replay-v2"
+  }
+}

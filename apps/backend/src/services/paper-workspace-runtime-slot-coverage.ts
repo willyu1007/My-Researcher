@@ -55,7 +55,7 @@ export interface BuildRuntimeSlotCoverageInput {
   latestPreparation: {
     preparation_id: string;
     confirmation_record_id: string;
-    source_kind?: 'human_authored' | 'admitted_experiment_design';
+    source_kind?: import('@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-experiment-preparation-contracts').ExperimentPreparationIntent['source']['kind'];
   } | null;
   artifacts: readonly PaperImplementationRuntimeArtifactCoverageSummary[];
   admissions: readonly PaperImplementationRuntimeAdmissionCoverageSummary[];

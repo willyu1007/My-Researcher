@@ -1,0 +1,46 @@
+{
+  "display_name": "Paper 2 local development replay, CPython standard library",
+  "expected_draft_version": null,
+  "draft_content": {
+    "execution_bundle_schema_version": "v4",
+    "code_artifact": {
+      "relative_path": "${CODE_RELATIVE_PATH}",
+      "content_digest": "${CODE_DIGEST}",
+      "pin_digest": "${CODE_PIN_DIGEST}"
+    },
+    "inputs": [
+      {
+        "relative_path": "${CORPUS_RELATIVE_PATH}",
+        "content_digest": "${CORPUS_DIGEST}",
+        "pin_digest": "${CORPUS_PIN_DIGEST}",
+        "ordinal": 1,
+        "dataset_revision": "${CORPUS_DATASET_REF}"
+      },
+      {
+        "relative_path": "${VOCAB_RELATIVE_PATH}",
+        "content_digest": "${VOCAB_DIGEST}",
+        "pin_digest": "${VOCAB_PIN_DIGEST}",
+        "ordinal": 2,
+        "dataset_revision": "${VOCAB_DATASET_REF}"
+      }
+    ],
+    "container_image": {
+      "runtime_kind": "local_python_venv",
+      "python_version": "${PYTHON_VERSION}"
+    },
+    "permitted_scope": "local_process_scientific",
+    "entrypoint": "sh",
+    "arguments": [
+      "run.sh"
+    ],
+    "dependency_lock_digest": "${PAPER_TWO_LOCK_DIGEST}",
+    "output_contract": {
+      "result_envelope_schema": "ExperimentFoundationProviderResultEnvelope@v1",
+      "result_object_name": "result.json",
+      "parser_profile_version": "scientific_result_parser@v1",
+      "parser_profile_hash": "sha256:96f287cdaf36ceb92df971a9b917f183423bd13d7045fda32445ed68b52ab519",
+      "scientific_result_schema_version": "ExperimentFoundationScientificResultPayload@v1",
+      "scientific_result_schema_hash": "sha256:e3dcbc371068a785b9274e6d98a485f22a9238102dd36e083b239f9e272ce38e"
+    }
+  }
+}

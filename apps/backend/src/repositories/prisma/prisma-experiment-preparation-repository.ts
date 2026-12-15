@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Ajv } from 'ajv';
 import { Prisma, type PrismaClient, type PaperImplementationExperimentPreparationReceipt as ReceiptRow } from '@prisma/client';
 import {
-  experimentPreparationPreviewSchema, hashExperimentPreparation, type ExperimentPreparationIntent,
+  experimentPreparationPreviewSchema, hashExperimentPreparation, PAPER2_REPLAY_TEMPLATE, type ExperimentPreparationIntent,
   type ExperimentPreparationPreview, type ExperimentPreparationReceipt,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-experiment-preparation-contracts';
 import { validationCycleFrameSchema, type ValidationCycleFrame } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-validation-contracts';
@@ -13,6 +13,7 @@ import {
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-runtime-contracts';
 import { resolvePreparationN7Source } from './experiment-preparation-n7-source.js';
 import { assertN7ReviewActionAvailable, assertN7ReviewForNewAction, type N7QuestionContractPolicy } from '../../services/n7-question-review-binding.js';
+import { replaySourceDesign } from '../../services/paper2-preparation-replay.js';
 import { AppError } from '../../errors/app-error.js';
 import { assertAdmittedPassedFinal } from '../../services/paper-implementation-runtime-artifact-consumption.js';
 import { PREPARATION_RETRYABLE_REASONS, type ExperimentPreparationRepository, type PreparationCompletion, type PreparationContext } from '../experiment-preparation.repository.js';
@@ -31,7 +32,8 @@ export function preparationConflict(reason: string): AppError {
 
 /** Shared by preview, acceptance and the admission transaction; no network or LLM operations. */
 export async function readPreparationContext(client: Client, projectId: string, cycleId: string,
-  intent: ExperimentPreparationIntent, options?: { requireN7Source: boolean; allowPendingN7Action?: boolean }): Promise<PreparationContext & {
+  intent: ExperimentPreparationIntent, options?: { requireN7Source: boolean; allowPendingN7Action?: boolean },
+  completedReplayRevision?: string | null): Promise<PreparationContext & {
     n7Source?: ReturnType<typeof resolvePreparationN7Source>;
   }> {
   const [project, cycle, closed] = await Promise.all([
@@ -64,7 +66,20 @@ export async function readPreparationContext(client: Client, projectId: string, 
   let design;
   let sourceBody: unknown;
   let warnings: string[] = [];
-  if (source.kind === 'human_authored') {
+  if (source.kind === 'preparation_replay') {
+    if (intent.template_id !== PAPER2_REPLAY_TEMPLATE) throw preparationConflict('PREPARATION_REPLAY_SOURCE_CONFLICT');
+    const row = await client.paperImplementationExperimentPreparationReceipt.findFirst({
+      where: { id: source.preparation_id, implementationProjectId: projectId,
+        validationCycleId: cycleId, branchKey: intent.branch_key },
+      include: { revision: { select: { branch: { select: {
+        currentRevisionId: true, headRevisionId: true, retiredAt: true,
+      } } } } },
+    });
+    if (!row) throw preparationConflict('PREPARATION_REPLAY_SOURCE_CONFLICT');
+    const parent = mapPreparationReceipt(row);
+    design = replaySourceDesign(intent, parent, row.revision?.branch ?? null, completedReplayRevision);
+    sourceBody = { source, parent_revision: parent.completed_revision_id, design };
+  } else if (source.kind === 'human_authored') {
     design = source.design; sourceBody = source;
   } else {
     const row = await client.paperImplementationRuntimeArtifact.findFirst({ where: {
@@ -159,7 +174,8 @@ export async function assertPreparationAcceptedSource(
   receipt: ExperimentPreparationReceipt,
   options?: { requireN7Source: boolean; allowPendingN7Action?: boolean },
 ) {
-    const context = await readPreparationContext(client, receipt.implementation_project_id, receipt.validation_cycle_id, receipt.preview.intent, options);
+    const context = await readPreparationContext(client, receipt.implementation_project_id, receipt.validation_cycle_id,
+      receipt.preview.intent, options, receipt.completed_revision_id);
     const row = await client.paperImplementationHumanConfirmationRecord.findUnique({ where: { id: receipt.confirmation_record_id } });
     const consumedBy = row?.consumedByRef;
     if (context.source_hash !== receipt.preview.source_hash || !row || row.status !== 'active' || !row.consumedAt

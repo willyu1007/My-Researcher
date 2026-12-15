@@ -59,6 +59,12 @@ return 201; Cycle admission returns 200. A 200 admission is not a failed create 
 
 Preparation uses the separately documented preview/accept/receipt API in `openapi.yaml` and
 [`paper-implementation-experiment-preparation-contracts.ts`](../../../packages/shared/src/research-lifecycle/paper-implementation-experiment-preparation-contracts.ts).
+For the [Paper 2 development replay](../../../workloads/paper2-musique-cycle1-audit/prepare-v2/README.md),
+`paper2-musique-cycle1-audit@v2` requires `prepare_only`, `local-cpu` and a `preparation_replay`
+source containing the original `preparation_id` and `preview_hash`. The current V1 receipt must
+match the project, cycle, branch, pinned source and assertion list. The replay preserves the
+scientific question and changes the objective. Its descriptive count authorizes no evaluation.
+
 Before a new acceptance, its HumanConfirmation must be active, unconsumed,
 scope=`work_order_admission`, and bind both:
 

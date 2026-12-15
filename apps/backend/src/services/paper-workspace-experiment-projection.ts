@@ -7,6 +7,7 @@ import type {
   PaperWorkspaceWritingDeliverySummary,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
 import type { PaperImplementationWritingEntryPacket } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-result-claim-dossier-contracts';
+import { isLocalPreparationTemplate, LOCAL_PREPARATION_TEMPLATES } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-experiment-preparation-contracts';
 import { AppError } from '../errors/app-error.js';
 import type { ExperimentFoundationExecutionAuthorizationV2Repository } from '../repositories/experiment-foundation-execution-authorization-v2.repository.js';
 import type {
@@ -67,10 +68,7 @@ export interface ExperimentAndWritingProjectionDeps {
 const SUPPORTED_PREPARATION_TEMPLATES = new Set([
   'hf-ag-news-lora@v1',
   'hf-jobs-roundtrip-diagnostic@v1',
-  'paper1-clef-tar-order-preservation@v1',
-  'paper1-clef-tar-order-preservation@v2',
-  'wing2-pmc-gate1ab@v1',
-  'paper2-musique-cycle1-audit@v1',
+  ...LOCAL_PREPARATION_TEMPLATES,
 ]);
 
 function classifyAxisA(
@@ -655,13 +653,7 @@ export async function buildExperimentAndWritingProjection(
   }
 
   // Classify standing provider authorizations strictly using local DB state (ZERO external whoami() calls!)
-  const expectedProvider =
-    templateId === 'paper1-clef-tar-order-preservation@v1'
-    || templateId === 'paper1-clef-tar-order-preservation@v2'
-    || templateId === 'wing2-pmc-gate1ab@v1'
-    || templateId === 'paper2-musique-cycle1-audit@v1'
-      ? 'local_process'
-      : 'hf_jobs';
+  const expectedProvider = isLocalPreparationTemplate(templateId) ? 'local_process' : 'hf_jobs';
   const activeAuthRows = authorizations.filter(
     (entry) => (templateId === null || entry.authorization.provider === expectedProvider)
       && entry.authorization.revoked_at === null,

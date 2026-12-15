@@ -194,6 +194,13 @@ export function computeLocalChecksumManifestV1(
     );
   }
 
+  return localChecksumManifestFromEntriesV1(entries);
+}
+
+/** Use the same ordered file manifest for immutable templates and local payload checks. */
+export function localChecksumManifestFromEntriesV1(
+  entries: ExperimentFoundationV2ChecksumManifestSnapshotV1['entries'],
+): ExperimentFoundationV2ChecksumManifestSnapshotV1 {
   const aggregateChecksum = createHash('sha256')
     .update(canonicalizeExperimentV2Json(entries))
     .digest('hex');

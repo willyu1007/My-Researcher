@@ -57,11 +57,11 @@ function makeReservation(
 function makeDeps(input: {
   auth: ExperimentFoundationExecutionAuthorizationV2ReadResponse;
   reservations: ExperimentFoundationExecutionReservationV2[];
-  templateId: 'paper1-clef-tar-order-preservation@v2' | 'hf-ag-news-lora@v1';
+  templateId: 'paper1-clef-tar-order-preservation@v2' | 'paper2-musique-cycle1-audit@v2' | 'hf-ag-news-lora@v1';
   runnableCellCount?: number;
 }): ExperimentAndWritingProjectionDeps {
   const cellCount = input.runnableCellCount ?? 1;
-  const isLocal = input.templateId === 'paper1-clef-tar-order-preservation@v2';
+  const isLocal = input.templateId !== 'hf-ag-news-lora@v1';
   const cells = Array.from({ length: cellCount }, (_, index) => ({
     run_cell: { run_cell_id: `rc_${index + 1}` },
     cell_key: `cell-${index + 1}`,
@@ -291,4 +291,16 @@ test('paid hf_jobs authorization preserves strict permanent and in-flight spend 
     inFlightExhausted.experiment?.authorization_state.active_authorizations[0]?.static_issues,
     [],
   );
+});
+
+test('Paper 2 replay classifies only local process authorizations for its CPU cells', async () => {
+  const deps = makeDeps({
+    templateId: 'paper2-musique-cycle1-audit@v2', runnableCellCount: 2,
+    auth: makeAuthWithUsage({ provider: 'local_process' },
+      { committed_micro_usd: 0, remaining_micro_usd: 0, active_reservation_count: 0 }),
+    reservations: [],
+  });
+  const { experiment } = await buildExperimentAndWritingProjection(deps, 'impl_1', []);
+  assert.equal(experiment?.authorization_state.flow_state, 'single_usable_pending_identity');
+  assert.equal(experiment?.authorization_state.active_authorizations.length, 1);
 });

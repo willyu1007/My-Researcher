@@ -1,0 +1,82 @@
+{
+  "asset_type": "EvaluationProtocol",
+  "logical_id": "paper2-replay-v2",
+  "draft_content": {
+    "schema_version": "v2",
+    "protocol_key": "paper2-replay-v2-${CORPUS_KEY_TAG}-${VOCAB_KEY_TAG}",
+    "display_name": "Paper 2 paired retrospective scoring audit and finite return checks",
+    "benchmark_dependency": "${BENCHMARK_REF}",
+    "metric_dependencies": [
+      "${METRIC_REF}"
+    ],
+    "required_rules": [
+      {
+        "rule_id": "paper2-replay-count",
+        "rule_type": "metric_contract@v1",
+        "metric_definition": "${METRIC_REF}",
+        "metric_key": "strict_q_passed_steps",
+        "required_cardinality": 1,
+        "split_key": "musique_development_replay",
+        "value_type": "number",
+        "unit": "steps",
+        "finite_required": true
+      },
+      {
+        "rule_id": "paper2-replay-report",
+        "rule_type": "artifact_contract@v1",
+        "artifact_kind": "paper2_replay_json",
+        "file_name": "paper2_replay.json",
+        "required_cardinality": 1,
+        "content_hash_required": true,
+        "parser_binding": "scientific_result_parser@v1"
+      }
+    ],
+    "scientific_contract": {
+      "schema_version": "ExperimentFoundationScientificProtocol@v1",
+      "observation_slots": [
+        {
+          "observation_key": "paper2_strict_q_steps",
+          "ordinal": 1,
+          "metric_key": "strict_q_passed_steps",
+          "split_key": "musique_development_replay",
+          "value_type": "number",
+          "unit": "steps",
+          "statistic": {
+            "kind": "sum"
+          },
+          "uncertainty": {
+            "kind": "none"
+          }
+        }
+      ],
+      "artifact_slots": [
+        {
+          "artifact_key": "paper2_replay",
+          "ordinal": 1,
+          "artifact_kind": "paper2_replay_json",
+          "required_rule_id": "paper2-replay-report"
+        }
+      ],
+      "comparison_rules": [
+        {
+          "comparison_key": "guarded_minus_exact_steps",
+          "ordinal": 1,
+          "left_cell_ordinal": 1,
+          "right_cell_ordinal": 2,
+          "observation_key": "paper2_strict_q_steps",
+          "effect_kind": "absolute_difference",
+          "direction": "higher_is_support",
+          "support_min": 1,
+          "contradiction_max": -1,
+          "uncertainty_policy": {
+            "kind": "not_required_by_protocol"
+          }
+        }
+      ],
+      "primary_comparison_key": "guarded_minus_exact_steps",
+      "decision_if_positive": "The guarded rule passes more strict Q steps. This is a descriptive score difference on reused drafts. Inspect both budgets and disagreements. Keep prospective evaluation on hold. No selector or reliability claim.",
+      "decision_if_negative": "The guarded rule passes fewer strict Q steps. This is a descriptive score difference on reused drafts. Inspect both budgets and disagreements. Keep prospective evaluation on hold. No selector or reliability claim.",
+      "decision_if_inconclusive": "The rules pass the same number of strict Q steps. Individual decisions may differ. This is a descriptive score difference on reused drafts. Inspect both budgets and disagreements. Keep prospective evaluation on hold. No selector or reliability claim."
+    }
+  }
+}

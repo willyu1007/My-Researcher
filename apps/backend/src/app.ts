@@ -63,6 +63,7 @@ import { PaperWorkspaceService } from './services/paper-workspace-service.js';
 import { TopicSelectionDecisionMemoryProjectionService } from './services/topic-selection-decision-memory-projection-service.js';
 import { PaperImplementationWritingDeliveryService } from './services/paper-implementation-writing-delivery-service.js';
 import { resolveVerifiedRunN7QueueReceipts } from './services/n7-queue-receipt-snapshot.js';
+import { isLocalPreparationTemplate } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-experiment-preparation-contracts';
 import { ExperimentPreparationService, verifyHostedPreparationSource } from './services/experiment-preparation-service.js';
 import { ExperimentScientificFinalizationService } from './services/experiment-scientific-finalization-service.js';
 import { PrismaExperimentScientificFinalizationReader } from './repositories/prisma/prisma-experiment-scientific-finalization-reader.js';
@@ -1247,11 +1248,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     let isLocalProcessTemplate = false;
     if (binding?.preparation_id) {
       const receipt = await preparation.get(input.implementation_project_id, input.validation_cycle_id, binding.preparation_id).catch(() => null);
-      isLocalProcessTemplate =
-        receipt?.preview.intent.template_id === 'paper1-clef-tar-order-preservation@v1'
-        || receipt?.preview.intent.template_id === 'paper1-clef-tar-order-preservation@v2'
-        || receipt?.preview.intent.template_id === 'wing2-pmc-gate1ab@v1'
-        || receipt?.preview.intent.template_id === 'paper2-musique-cycle1-audit@v1';
+      isLocalProcessTemplate = isLocalPreparationTemplate(receipt?.preview.intent.template_id);
     }
     if (!isLocalProcessTemplate && await hasHostedConfirmatoryPlan(input.implementation_project_id, input.validation_cycle_id)) return false;
     return verifyHostedPreparationSource(

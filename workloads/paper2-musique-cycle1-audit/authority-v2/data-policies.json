@@ -1,0 +1,21 @@
+[
+  {
+    "asset_type": "DataPolicy",
+    "logical_id": "paper2-replay-local-v2",
+    "draft_content": {
+      "schema_version": "v1",
+      "policy_key": "paper2-replay-local-v2",
+      "display_name": "P516 anonymized development audit, local use only",
+      "license_expression": "LicenseRef-P516-Local-Research",
+      "access_level": "private",
+      "source_terms_uri": "local://paper2-musique-cycle1-audit/authority-v2/data-policies.json",
+      "redistribution_allowed": false,
+      "commercial_use_allowed": false,
+      "use_constraints": [
+        "Use only the pinned anonymous development ledger, aggregate diagnostics and finite verification fixtures. Retain MuSiQue attribution in the project archive.",
+        "No original text, answer keys, held-out data, model calls, remote uploads or new judgments.",
+        "All judgments come from model reviewers. Retrospective agreement is insufficient to establish score validity or selector effectiveness."
+      ]
+    }
+  }
+]

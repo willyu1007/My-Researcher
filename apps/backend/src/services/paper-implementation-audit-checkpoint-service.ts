@@ -12,7 +12,7 @@ import {
   type SignOffAuditCheckpointRequest,
   type SignOffAuditCheckpointResponse,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-audit-checkpoint-contracts';
-import type { ExperimentPreparationIntent } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-experiment-preparation-contracts';
+import { isLocalPreparationIntent, type ExperimentPreparationIntent } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-experiment-preparation-contracts';
 
 import { AppError } from '../errors/app-error.js';
 import type { PaperImplementationAuditCheckpointRepository } from '../repositories/paper-implementation-audit-checkpoint.repository.js';
@@ -67,12 +67,7 @@ export function computeExpectedCp1InputManifest(
   intent: ExperimentPreparationIntent,
 ): Cp1ExpectedInputManifest {
   const bindings = preparationTemplateBindings(intent);
-  if (
-    intent.template_id === 'paper1-clef-tar-order-preservation@v1'
-    || intent.template_id === 'paper1-clef-tar-order-preservation@v2'
-    || intent.template_id === 'wing2-pmc-gate1ab@v1'
-    || intent.template_id === 'paper2-musique-cycle1-audit@v1'
-  ) {
+  if (isLocalPreparationIntent(intent)) {
     const corpusDigest = normalizeSha256(String(bindings.CORPUS_DIGEST));
     const vocabDigest = normalizeSha256(String(bindings.VOCAB_DIGEST));
     const requiredComponentDigests = {

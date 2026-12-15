@@ -1,0 +1,16 @@
+{
+  "asset_type": "MetricDefinition",
+  "logical_id": "paper2-strict-q-passed-steps-v2",
+  "draft_content": {
+    "schema_version": "v1",
+    "metric_key": "strict_q_passed_steps",
+    "display_name": "Passed step positions on fixed strict Q drafts across both budgets",
+    "direction": "informational",
+    "value_type": "number",
+    "unit": "steps",
+    "evaluator_binding": {
+      "evaluator_key": "paper2-musique-cycle1-audit",
+      "evaluator_version": "v2"
+    }
+  }
+}

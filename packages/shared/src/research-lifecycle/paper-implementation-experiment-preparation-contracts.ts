@@ -64,13 +64,21 @@ export interface Wing2PmcGate1abExperimentPreparationIntent extends Paper1ClefTa
 export interface Paper2MuSiQueCycle1AuditExperimentPreparationIntent extends Paper1ClefTarExperimentPreparationIntentBase {
   template_id: 'paper2-musique-cycle1-audit@v1';
 }
+export const PAPER2_REPLAY_TEMPLATE = 'paper2-musique-cycle1-audit@v2';
+export interface Paper2ReplayIntent extends Omit<Paper1ClefTarExperimentPreparationIntentBase, 'source'> {
+  template_id: typeof PAPER2_REPLAY_TEMPLATE;
+  source: { kind: 'preparation_replay'; preparation_id: string; preview_hash: string };
+  execution_intent: 'prepare_only';
+  resources: { execution_flavor: 'local-cpu'; timeout_seconds: number };
+}
 export type ExperimentPreparationIntent =
   | AgNewsExperimentPreparationIntent
   | DiagnosticExperimentPreparationIntent
   | Paper1ClefTarExperimentPreparationIntent
   | Paper1ClefTarV2ExperimentPreparationIntent
   | Wing2PmcGate1abExperimentPreparationIntent
-  | Paper2MuSiQueCycle1AuditExperimentPreparationIntent;
+  | Paper2MuSiQueCycle1AuditExperimentPreparationIntent
+  | Paper2ReplayIntent;
 export interface ExperimentPreparationPreview {
   implementation_project_id: string;
   validation_cycle_id: string;
@@ -172,29 +180,25 @@ const relativePath = {
   pattern: '^(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f]+(?:/(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f]+)*$',
 } as const;
 
-export const experimentPreparationIntentSchema = { anyOf: [agNewsPreparationIntentSchema, {
+const standardLocalTemplates = [
+  'paper1-clef-tar-order-preservation@v1',
+  'paper1-clef-tar-order-preservation@v2',
+  'wing2-pmc-gate1ab@v1',
+  'paper2-musique-cycle1-audit@v1',
+] as const;
+export const LOCAL_PREPARATION_TEMPLATES = [...standardLocalTemplates, PAPER2_REPLAY_TEMPLATE] as const;
+export function isLocalPreparationTemplate(id: unknown): id is typeof LOCAL_PREPARATION_TEMPLATES[number] {
+  return LOCAL_PREPARATION_TEMPLATES.some((value) => value === id);
+}
+export function isLocalPreparationIntent(intent: ExperimentPreparationIntent):
+  intent is Extract<ExperimentPreparationIntent, { template_id: typeof LOCAL_PREPARATION_TEMPLATES[number] }> {
+  return isLocalPreparationTemplate(intent.template_id);
+}
+
+const localPreparationIntentSchema = {
   ...agNewsPreparationIntentSchema,
   properties: { ...agNewsPreparationIntentSchema.properties,
-    template_id: { const: 'hf-jobs-roundtrip-diagnostic@v1' },
-    materials: { type: 'object', additionalProperties: false,
-      required: ['code_repo_id', 'code_commit', 'image_ref', 'data_policy'],
-      properties: { code_repo_id: agNewsPreparationIntentSchema.properties.materials.properties.code_repo_id,
-        code_commit: commit, image_ref: agNewsPreparationIntentSchema.properties.materials.properties.image_ref,
-        data_policy: experimentFoundationV2DataPolicyDraftContentV1Schema } },
-    resources: { type: 'object', additionalProperties: false, required: ['execution_flavor', 'timeout_seconds'],
-      properties: { execution_flavor: { const: 'cpu-basic' }, timeout_seconds: { type: 'integer', minimum: 60, maximum: 1200 } } },
-  },
-}, {
-  ...agNewsPreparationIntentSchema,
-  properties: { ...agNewsPreparationIntentSchema.properties,
-    template_id: {
-      enum: [
-        'paper1-clef-tar-order-preservation@v1',
-        'paper1-clef-tar-order-preservation@v2',
-        'wing2-pmc-gate1ab@v1',
-        'paper2-musique-cycle1-audit@v1',
-      ],
-    },
+    template_id: { enum: standardLocalTemplates },
     materials: {
       type: 'object',
       additionalProperties: false,
@@ -229,7 +233,41 @@ export const experimentPreparationIntentSchema = { anyOf: [agNewsPreparationInte
       },
     },
   },
-}] } as const;
+} as const;
+const paper2ReplayIntentSchema = {
+  ...localPreparationIntentSchema,
+  properties: {
+    ...localPreparationIntentSchema.properties,
+    template_id: { const: PAPER2_REPLAY_TEMPLATE },
+    execution_intent: { const: 'prepare_only' },
+    source: {
+      type: 'object', additionalProperties: false,
+      required: ['kind', 'preparation_id', 'preview_hash'],
+      properties: { kind: { const: 'preparation_replay' }, preparation_id: text, preview_hash: hash },
+    },
+    resources: {
+      ...localPreparationIntentSchema.properties.resources,
+      properties: {
+        ...localPreparationIntentSchema.properties.resources.properties,
+        execution_flavor: { const: 'local-cpu' },
+      },
+    },
+  },
+} as const;
+
+export const experimentPreparationIntentSchema = { anyOf: [agNewsPreparationIntentSchema, {
+  ...agNewsPreparationIntentSchema,
+  properties: { ...agNewsPreparationIntentSchema.properties,
+    template_id: { const: 'hf-jobs-roundtrip-diagnostic@v1' },
+    materials: { type: 'object', additionalProperties: false,
+      required: ['code_repo_id', 'code_commit', 'image_ref', 'data_policy'],
+      properties: { code_repo_id: agNewsPreparationIntentSchema.properties.materials.properties.code_repo_id,
+        code_commit: commit, image_ref: agNewsPreparationIntentSchema.properties.materials.properties.image_ref,
+        data_policy: experimentFoundationV2DataPolicyDraftContentV1Schema } },
+    resources: { type: 'object', additionalProperties: false, required: ['execution_flavor', 'timeout_seconds'],
+      properties: { execution_flavor: { const: 'cpu-basic' }, timeout_seconds: { type: 'integer', minimum: 60, maximum: 1200 } } },
+  },
+}, localPreparationIntentSchema, paper2ReplayIntentSchema] } as const;
 export const experimentPreparationPreviewSchema = {
   type: 'object', additionalProperties: false,
   required: ['implementation_project_id', 'validation_cycle_id', 'intent', 'design', 'source_hash', 'template_hash', 'preview_hash', 'limitations', 'semantic_plan'],

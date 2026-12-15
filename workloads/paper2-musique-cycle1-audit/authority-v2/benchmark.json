@@ -1,0 +1,12 @@
+{
+  "asset_type": "Benchmark",
+  "logical_id": "paper2-replay-v2",
+  "draft_content": {
+    "schema_version": "v1",
+    "benchmark_key": "paper2-replay-v2-${CORPUS_KEY_TAG}-${VOCAB_KEY_TAG}",
+    "display_name": "Paper 2 development scoring replay",
+    "description": "Reconstruct guarded scores and compare them with frozen exact bits at identical fixed positions. Report complete-only contexts separately. Verify finite return certificates and planning constraints.",
+    "corpus_dataset": "${CORPUS_DATASET_REF}",
+    "query_workload_dataset": "${VOCAB_DATASET_REF}"
+  }
+}

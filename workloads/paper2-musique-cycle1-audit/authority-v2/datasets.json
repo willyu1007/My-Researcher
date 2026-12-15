@@ -1,0 +1,60 @@
+[
+  {
+    "asset_type": "Dataset",
+    "logical_id": "paper2-replay-paths-v2",
+    "draft_content": {
+      "schema_version": "v1",
+      "dataset_key": "paper2-replay-paths-v2-${CORPUS_KEY_TAG}",
+      "display_name": "P516 anonymous development paths and recorded step decisions",
+      "version_label": "p516-replay-v2",
+      "dataset_role": "corpus",
+      "source_identity": {
+        "source_name": "P516 anonymous development paths and recorded step decisions",
+        "source_revision": "${CORPUS_DIGEST}",
+        "source_uri": "local://${CORPUS_RELATIVE_PATH}"
+      },
+      "checksum_manifest": "${CORPUS_CHECKSUM_MANIFEST}",
+      "split_protocol": {
+        "protocol_version": "v1",
+        "splits": [
+          {
+            "ordinal": 1,
+            "split_key": "musique_development_replay",
+            "split_role": "validation",
+            "source_selector": "19 reused development contexts at h and h+2. Only the two prior strict Q contexts contribute to the primary count."
+          }
+        ]
+      },
+      "data_policy": "${PAPER_TWO_POLICY_REF}"
+    }
+  },
+  {
+    "asset_type": "Dataset",
+    "logical_id": "paper2-replay-checks-v2",
+    "draft_content": {
+      "schema_version": "v1",
+      "dataset_key": "paper2-replay-checks-v2-${VOCAB_KEY_TAG}",
+      "display_name": "P516 frozen numerical references, audit summaries and planning assumptions",
+      "version_label": "p516-replay-v2",
+      "dataset_role": "query_workload",
+      "source_identity": {
+        "source_name": "P516 frozen numerical references, audit summaries and planning assumptions",
+        "source_revision": "${VOCAB_DIGEST}",
+        "source_uri": "local://${VOCAB_RELATIVE_PATH}"
+      },
+      "checksum_manifest": "${VOCAB_CHECKSUM_MANIFEST}",
+      "split_protocol": {
+        "protocol_version": "v1",
+        "splits": [
+          {
+            "ordinal": 1,
+            "split_key": "musique_development_replay",
+            "split_role": "validation",
+            "source_selector": "Finite verification fixtures and aggregate controls only. The prospective specification remains on hold."
+          }
+        ]
+      },
+      "data_policy": "${PAPER_TWO_POLICY_REF}"
+    }
+  }
+]

@@ -1,0 +1,96 @@
+{
+  "archive_sha256": "df94cd621d01eb9af4385b4f3e750553beb326ff02cba63a0b97fd36d66b6aec",
+  "parent_preview_hash": "sha256:face04e0fe6ae08d65fa03f0df0657a8ebb2e8345127b1991a304e46b8e2f4d0",
+  "python_version": "3.12.6",
+  "code": [
+    {
+      "path": "alternation.py",
+      "byte_size": 4096,
+      "checksum": "be0b5d73f39eba8bc52fc2b8384b633494f309542bd9c8b68ae3d2d6a2cdefd3"
+    },
+    {
+      "path": "bounds.py",
+      "byte_size": 3955,
+      "checksum": "89aad5f718e00b57f76b6895fb4f5c1f268b0bf634ede99f3a14894015954e60"
+    },
+    {
+      "path": "design_check.py",
+      "byte_size": 4712,
+      "checksum": "151a585b74b96bd73081191d921b7207f12fc252338eee132d95145386dddf33"
+    },
+    {
+      "path": "enumerate_costs.py",
+      "byte_size": 4380,
+      "checksum": "7678fd43c2f312fd4a16fdba23de2aaa8171027c9d5ad00b71b7fea5d8756bcf"
+    },
+    {
+      "path": "path_costs.py",
+      "byte_size": 3289,
+      "checksum": "ddf094e065a0085912d910670b4a17f5b699e7a5b3325fcfa6139ba4b0869126"
+    },
+    {
+      "path": "verify_blocks.py",
+      "byte_size": 6748,
+      "checksum": "b3b7e679c988a1f1749be20e48f23b85890021e2dde2f8a9a42a83af80715982"
+    },
+    {
+      "path": "verify_numeric.py",
+      "byte_size": 6588,
+      "checksum": "ac1baf8bbdd3c652fe265557c26dc9d2f0cefb52597847b4cf2c19f67dbde911"
+    }
+  ],
+  "corpus": [
+    {
+      "path": "anonymous.json",
+      "byte_size": 169101,
+      "checksum": "bdbdf7a31b28215413cf85ba444a29c76604fce6e24e6154673e308391484659"
+    }
+  ],
+  "protocol": [
+    {
+      "path": "assessment.json",
+      "byte_size": 696,
+      "checksum": "a415da52dd5bb90c78767812f380c93a6eeda59e3d8314e28b15bffbfd4cdc89"
+    },
+    {
+      "path": "blocks.json",
+      "byte_size": 530,
+      "checksum": "3c436304cf1eeae1b4234fa55ed9df1fee661aa4bea56842be143acd74aec951"
+    },
+    {
+      "path": "costs.json",
+      "byte_size": 27109,
+      "checksum": "f9eaa3f756719ce8a8b7ee3c03817a064fd45a1f381fae59719b59e1db104cee"
+    },
+    {
+      "path": "exhaustive.json",
+      "byte_size": 225,
+      "checksum": "2df0c14ab14840c71a01d58bfa8ecd54282e69cabe55465bcbd37a20c128d9fb"
+    },
+    {
+      "path": "locations.json",
+      "byte_size": 540,
+      "checksum": "58a44364aa5125cce9a066e7baf26ad41d7d5a769d158b6818b424e83b01896b"
+    },
+    {
+      "path": "numeric.json",
+      "byte_size": 38944,
+      "checksum": "062e4846270939b7978d1d9192d8a5ad605ce8bcae5362733ad0dc924fe3786a"
+    },
+    {
+      "path": "precision.json",
+      "byte_size": 5688,
+      "checksum": "dd765d2aebe64ce3d09ff58a3a8726dd8e09c4c330b24814093a63ffe6ec9537"
+    },
+    {
+      "path": "prospective.json",
+      "byte_size": 1316,
+      "checksum": "ce47464ad2e92a4707de7837d2057fa3f60e79d5559cf9628a6f1f9e4e7df13a"
+    },
+    {
+      "path": "summary.json",
+      "byte_size": 43560,
+      "checksum": "18f016fbc2584ca8bada9482b536019d02e5df3c6595bc673c79223b997972da"
+    }
+  ]
+}
