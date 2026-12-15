@@ -5,8 +5,8 @@ Build a formal CS top-conference English LaTeX paper writing management and cros
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 4 upstream validation — Paper 2 (P516) reached Paper Implementation, Cycle 1 data feasibility. Phases 1–3B closed. The writing handoff and both Phase 4 checks remain open.
-- Next step: Reconcile the original measurement limits with the researcher before any disposition of proposal `a5e6bd69`. Separately align the proposed fresh development comparison in `supply-pilot/next-design.md`. The researcher deferred closure.
+- Current phase: Phase 4 upstream validation — Paper 2 (P516) Cycle 1 (`a5e6bd69`) remains deferred (Option A); fresh `readout-v2` comparison completed on `Qwen/Qwen2.5-7B-Instruct` BF16 via Colab L4 (`62cb0c48`, Gate P1 100%, Gate G2 failed on 7B; A100 503 blocked 14B replication). Phases 1–3B closed; writing handoff and both Phase 4 checks remain open.
+- Next step: Decide with the researcher after 7B Gate G2 failure whether to unlock Colab A100 for predeclared `Qwen/Qwen2.5-14B-Instruct` BF16 replication, evaluate a stronger authorized frozen reader, or advance directly to Priority 1/2A (`MuSiQue 28` + `TempReason 118`) mechanism & 5-document obstruction certification while keeping Cycle 1 `a5e6bd69` deferred.
 - Blocker: none
 
 ## Done when
