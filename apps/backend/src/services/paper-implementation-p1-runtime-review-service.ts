@@ -316,6 +316,7 @@ const P1_DOMAIN_GATE_REQUEST_MISSING = 'P1_DOMAIN_GATE_REQUEST_MISSING';
 // a subset of the declared source refs (a model-invented ref outside the request
 // face) is a retryable semantic failure — the model must cite only declared refs.
 const P1_CLAIM_PROPOSAL_REFS_UNFENCED = 'P1_CLAIM_PROPOSAL_REFS_UNFENCED';
+const P1_DOSSIER_PROPOSAL_REFS_UNFENCED = 'P1_DOSSIER_PROPOSAL_REFS_UNFENCED';
 // T-124 G5 FIX-A item 2: a statically-decidable constraint mirrored to the slot
 // pre-check. A strong claim with no human-confirmation ref in the context (the
 // model can retry at moderate), or a ready dossier with no readiness gate result
@@ -332,6 +333,7 @@ const RETRYABLE_RUNTIME_FAILURE_CODES = new Set<string>([
   P1_DOMAIN_GATE_REQUEST_MALFORMED,
   P1_DOMAIN_GATE_REQUEST_MISSING,
   P1_CLAIM_PROPOSAL_REFS_UNFENCED,
+  P1_DOSSIER_PROPOSAL_REFS_UNFENCED,
   P1_CLAIM_STRENGTH_CONFIRMATION_MISSING,
   P1_DOSSIER_READINESS_GATE_MISSING,
   P1_DOSSIER_DISPOSITION_INCOMPLETE,
@@ -1698,6 +1700,10 @@ export class PaperImplementationP1RuntimeReviewService {
     if (
       !refsWithinDeclaredSet(proposal.support_refs, request.source_refs)
       || !refsWithinDeclaredSet(proposal.challenge_refs, request.source_refs)
+      || !refsWithinDeclaredSet(
+        proposal.scientific_review?.findings?.flatMap((finding) => finding.evidence_refs ?? []) ?? [],
+        request.source_refs,
+      )
     ) {
       return P1_CLAIM_PROPOSAL_REFS_UNFENCED;
     }
@@ -1728,6 +1734,12 @@ export class PaperImplementationP1RuntimeReviewService {
     request: RunPaperImplementationP1RuntimeReviewRequest,
     proposal: NonNullable<PaperImplementationP1RuntimeReviewRoleOutput['dossier_proposal']>,
   ): string | null {
+    if (!refsWithinDeclaredSet(
+      proposal.scientific_review?.findings?.flatMap((finding) => finding.evidence_refs ?? []) ?? [],
+      request.source_refs,
+    )) {
+      return P1_DOSSIER_PROPOSAL_REFS_UNFENCED;
+    }
     if (
       proposal.dossier_status === 'parked_with_reopen_condition'
       && !(proposal.reopen_condition ?? '').trim()

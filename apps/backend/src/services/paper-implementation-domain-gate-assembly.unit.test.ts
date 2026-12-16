@@ -187,7 +187,7 @@ function claimProposal(): PaperImplementationClaimCandidateProposal {
 }
 
 test('T-124 G4.6: claim-boundary context extraction + assembly (structural envelope vs semantic proposal)', () => {
-  const extraction = extractClaimBoundaryDomainGateContext(CLAIM_SOURCES);
+  const extraction = extractClaimBoundaryDomainGateContext([...CLAIM_SOURCES, ref('gate_result', 'boundary_001')]);
   assert.ok(extraction.ok);
   assert.equal(extraction.context.claim_candidate_id, 'claim_001');
   assert.equal(extraction.context.trace_manifest_id, 'trace_claim_001');
@@ -198,13 +198,15 @@ test('T-124 G4.6: claim-boundary context extraction + assembly (structural envel
 
   const request = assembleCreateClaimCandidateRequest({
     context: extraction.context,
-    proposal: claimProposal(),
+    proposal: { ...claimProposal(), scientific_review: { proxy_class: 'controlled_surrogate' } },
     createdBy: 'llm',
   });
   assert.equal(request.claim_candidate_id, 'claim_001');
   assert.equal(request.claim_statement, 'Bounded claim.');
   assert.equal(request.boundary.rationale, 'bounded');
   assert.equal(request.boundary.human_confirmation_ref?.ref_id, 'confirm_001');
+  assert.equal(request.boundary.boundary_gate_result_id, 'boundary_001');
+  assert.deepEqual(request.boundary.scientific_review, { proxy_class: 'controlled_surrogate' });
   assert.equal(request.trace_manifest_id, 'trace_claim_001');
   assert.equal(request.claim_trace_packet_id, 'ctp_001');
   assert.equal(request.created_by, 'llm');
@@ -399,6 +401,7 @@ test('T-124 G5 FIX-A item 6 (gs-003 GAP-R4): dossier ledger unions the materiali
     proposal: {
       ...dossierProposal(),
       inconclusive_run_refs: [ref('run_evidence_unit', 'reu_already')],
+      scientific_review: { baseline_disposition: 'open' },
     },
     createdBy: 'llm',
   });
@@ -407,6 +410,7 @@ test('T-124 G5 FIX-A item 6 (gs-003 GAP-R4): dossier ledger unions the materiali
     ref('run_evidence_unit', 'reu_inconclusive'),
   ]);
   assert.deepEqual(request.experiment_section.negative_result_refs, [ref('run_evidence_unit', 'reu_negative')]);
+  assert.deepEqual(request.readiness.scientific_review, { baseline_disposition: 'open' });
 });
 
 test('T-124 G5 FIX-A item 1: dossier disposition channels pass through the assembly', () => {

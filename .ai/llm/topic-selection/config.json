@@ -106,11 +106,11 @@
       "system": "prompts/v1b/n7-n8-debate-admission-review/system.md"
     },
     "topic-selection.v1b.n8.topic-value-assessment.runtime-draft": {
-      "version": "v4",
+      "version": "v5",
       "system": "prompts/v1b/n8-topic-value-assessment/system.md"
     },
     "topic-selection.v1b.n8.topic-value-assessment.runtime-draft.with-decision-memory": {
-      "version": "v4",
+      "version": "v5",
       "system": "prompts/v1b/n8-topic-value-assessment-with-decision-memory/system.md"
     },
     "topic-selection-v1b-n6-debate-explorer": {
@@ -118,7 +118,7 @@
       "system": "prompts/v1b/n6-debate-explorer/system.md"
     },
     "topic-selection-v1b-n6-debate-critic": {
-      "version": "v2",
+      "version": "v3",
       "system": "prompts/v1b/n6-debate-critic/system.md"
     },
     "topic-selection-v1b-n6-debate-arbiter": {
@@ -178,7 +178,7 @@
       "system": "prompts/research-arena/opportunity-scout/system.md"
     },
     "topic-selection-research-arena-prior-art-topic-killer": {
-      "version": "v3",
+      "version": "v4",
       "system": "prompts/research-arena/prior-art-topic-killer/system.md"
     },
     "topic-selection.evidence-convergence.runtime-role": {

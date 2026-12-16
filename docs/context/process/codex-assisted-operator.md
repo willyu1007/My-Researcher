@@ -445,6 +445,23 @@ fails closed. Inspect existing feedback and recheck authorities before deciding 
 bypass a pending submission by inventing another attempt. Changed inputs require an explicit new
 execution once prior state is resolved. External answers and caller-supplied classification are rejected.
 
+## Scientific and submission readiness
+
+- **Scientific Readiness** in `paper-implementation` checks claim scope against the proxy
+  classification, baseline dispositions, proof completeness, and unresolved scientific findings.
+  A declared claim-boundary receipt must pass on the claim trace and is checked again for
+  `ready_for_writing`. If the dossier requires confirmation for negative, failed, or inconclusive
+  results, supply an active Human confirmation with scope `negative_result_confirmation` targeting
+  that dossier. Topic-selection evidence checkpoints can require satisfied prior-art search intents
+  spanning two research communities.
+- **Submission Readiness** in `paper-project` binds release approval to the reviewed PDF SHA-256
+  in `submission_readiness` and uses `venue_profile` to check page count, appendix policy,
+  anonymity, central proof status, and dataset redistribution rights. Include the
+  current PDF SHA-256 when checking a previously reviewed manuscript. Approval with a mismatched
+  hash, an unmet venue rule, or an open blocking scientific finding returns the blocking reasons.
+  A passing artifact-bound approval reports `verified`. A legacy review without artifact evidence
+  reports `unverified`.
+
 ## Reproducible CLI workflow verification
 
 `apps/backend/src/routes/topic-selection-v1b-routes.integration.test.ts` contains

@@ -172,14 +172,42 @@ export type AssertResearchTransitionInput = {
   target_snapshot_hash?: string;
 };
 
+export type ScientificCoverageRowIntent = TopicSelectionCoverageRowIntentRecord & {
+  research_community?: string;
+  formulation_equivalence_communities?: readonly string[];
+};
+
 export type MaterializeEvidenceLandscapeCheckpointInput = {
   evidence_map: TopicSelectionEvidenceMapRecord;
   evidence_units: TopicSelectionEvidenceUnitRecord[];
   conflict_sets: TopicSelectionEvidenceConflictSetRecord[];
-  coverage_row_intents: TopicSelectionCoverageRowIntentRecord[];
+  coverage_row_intents: ScientificCoverageRowIntent[];
   coverage_assessments: TopicSelectionCoverageAssessmentRecord[];
+  scientific_coverage_policy?: { require_cross_community_formulation_coverage: boolean };
   policy_version_id?: string | null;
 };
+
+export function evaluateCrossCommunityPriorArtCoverage(input: {
+  search_plan_id: string;
+  coverage_row_intents: readonly ScientificCoverageRowIntent[];
+  latest_coverage_assessments: readonly TopicSelectionCoverageAssessmentRecord[];
+}): { ok: boolean; communities: string[] } {
+  const assessedRowIds = new Set(input.latest_coverage_assessments
+    .filter((assessment) => assessment.search_plan_id === input.search_plan_id && assessment.verdict === 'satisfied')
+    .map((assessment) => assessment.coverage_row_intent_id));
+  const communities = new Set<string>();
+  for (const row of input.coverage_row_intents) {
+    if (row.search_plan_id !== input.search_plan_id || !row.query.trim() || !assessedRowIds.has(row.coverage_row_intent_id)) {
+      continue;
+    }
+    const labels = [row.research_community ?? '', ...(row.formulation_equivalence_communities ?? [])];
+    for (const label of labels) {
+      const normalized = label.trim().replace(/\s+/gu, ' ').toLowerCase();
+      if (normalized) communities.add(normalized);
+    }
+  }
+  return { ok: communities.size >= 2, communities: [...communities].sort() };
+}
 
 export type MaterializeGapSelectionCheckpointInput = {
   workspace_id?: string | null;
@@ -505,6 +533,20 @@ export class TopicSelectionResearchCheckpointService {
     const coreUnits = input.evidence_units.filter((unit) =>
       unit.evidence_role === 'support' || unit.evidence_role === 'baseline' || unit.evidence_role === 'challenge');
     const issues: Array<{ code: string; message: string; refs: TopicSelectionFunctionalRef[] }> = [];
+    const scientificCoverage = input.scientific_coverage_policy?.require_cross_community_formulation_coverage
+      ? evaluateCrossCommunityPriorArtCoverage({
+          search_plan_id: evidenceMap.search_plan_ref.ref_id,
+          coverage_row_intents: input.coverage_row_intents,
+          latest_coverage_assessments: latestCoverageAssessments,
+        })
+      : null;
+    if (scientificCoverage && !scientificCoverage.ok) {
+      issues.push({
+        code: 'PRIOR_ART_CROSS_COMMUNITY_COVERAGE_REQUIRED',
+        message: 'Prior-art coverage requires satisfied formulation search intents spanning at least two research communities.',
+        refs: [],
+      });
+    }
     if (!supportUnits.some(claimBearing)) {
       issues.push({ code: 'CLAIM_BEARING_SUPPORT_REQUIRED', message: 'Support must include an inspectable claim beyond abstract-only text.', refs: [] });
     }
@@ -595,7 +637,12 @@ export class TopicSelectionResearchCheckpointService {
         required: row.required,
         expected_evidence_role: row.expected_evidence_role,
         rationale: row.rationale,
+        ...(scientificCoverage ? {
+          research_community: row.research_community ?? null,
+          formulation_equivalence_communities: row.formulation_equivalence_communities ?? [],
+        } : {}),
       })),
+      ...(scientificCoverage ? { prior_art_coverage: scientificCoverage } : {}),
       latest_coverage_assessments: latestCoverageAssessments.map((assessment) => ({
         coverage_assessment_ref: this.ref(
           'coverage_assessment',

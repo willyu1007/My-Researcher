@@ -10,6 +10,14 @@ import {
   type SpineSnapshotType,
   type ValueJudgementPayload,
 } from './research-lifecycle-core-contracts.js';
+import {
+  scientificReviewFindingsSchema,
+  submissionArtifactEvidenceSchema,
+  venueProfileSchema,
+  type ScientificReviewFinding,
+  type SubmissionArtifactEvidence,
+  type VenueProfile,
+} from './scientific-review-obligations-contracts.js';
 
 export interface CreatePaperProjectRequest {
   title_card_id: string;
@@ -142,6 +150,9 @@ export interface ReleaseReviewPayload {
   risk_flags: string[];
   label_policy: string;
   comment?: string;
+  venue_profile?: VenueProfile;
+  submission_readiness?: SubmissionArtifactEvidence;
+  scientific_findings?: ScientificReviewFinding[];
 }
 
 export interface ReleaseGateReviewResponse {
@@ -151,6 +162,8 @@ export interface ReleaseGateReviewResponse {
     approved_by?: string;
     approved_at?: string;
     audit_ref: string;
+    submission_readiness_status?: 'verified' | 'invalidated' | 'unverified';
+    blocking_reasons?: string[];
   };
 }
 
@@ -440,6 +453,9 @@ export const releaseReviewRequestSchema = {
     },
     label_policy: { type: 'string', minLength: 1 },
     comment: { type: 'string' },
+    venue_profile: venueProfileSchema,
+    submission_readiness: submissionArtifactEvidenceSchema,
+    scientific_findings: scientificReviewFindingsSchema,
   },
   additionalProperties: false,
 } as const;

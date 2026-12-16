@@ -39,6 +39,10 @@ import {
 import {
   PAPER_IMPLEMENTATION_CLAIM_TYPES,
   PAPER_IMPLEMENTATION_DOSSIER_STATUSES,
+  claimScientificReviewAssessmentSchema,
+  dossierScientificReviewReadinessSchema,
+  type ClaimScientificReviewAssessment,
+  type DossierScientificReviewReadiness,
   type PaperImplementationClaimType,
   type PaperImplementationDossierStatus,
 } from './paper-implementation-result-claim-dossier-contracts.js';
@@ -278,9 +282,10 @@ export const PAPER_IMPLEMENTATION_CORE_MOTIVE_BOOTSTRAP_PROMPT_TEMPLATE_ID =
 // (reopen_condition / abandon_reason), and the result-analysis assertion-ref
 // discipline (supports/challenges_assertion_refs carry argument-assertion refs,
 // never source-bundle evidence refs).
-export const PAPER_IMPLEMENTATION_P1_REVIEW_PROMPT_TEMPLATE_VERSION = 'v4' as const;
+export const PAPER_IMPLEMENTATION_P1_REVIEW_PROMPT_TEMPLATE_VERSION = 'v5' as const;
 export const PAPER_IMPLEMENTATION_RESULT_ANALYSIS_PROMPT_TEMPLATE_VERSION = 'v4' as const;
 export const PAPER_IMPLEMENTATION_EXPERIMENT_PLANNING_PROMPT_TEMPLATE_VERSION = 'v1' as const;
+export const PAPER_IMPLEMENTATION_EXPERIMENT_CRITIQUE_PROMPT_TEMPLATE_VERSION = 'v2' as const;
 // v2 (T-133 D-133-1): the skeptic system prompt teaches the role_status vs
 // recommended_disposition split — fixable input gaps are blocking findings on a
 // PASSED critique with disposition=revise; role_status='blocked' is reserved for
@@ -889,6 +894,7 @@ export interface PaperImplementationClaimCandidateProposal {
   forbidden_overclaims: string[];
   hidden_counter_evidence_refs: TopicSelectionFunctionalRef[];
   required_followup_refs: TopicSelectionFunctionalRef[];
+  scientific_review?: ClaimScientificReviewAssessment | null;
 }
 
 /**
@@ -912,6 +918,7 @@ export interface PaperImplementationDossierReadinessProposal {
   readiness_blocker_refs: TopicSelectionFunctionalRef[];
   readiness_warning_refs: TopicSelectionFunctionalRef[];
   readiness_notes: string[];
+  scientific_review?: Pick<DossierScientificReviewReadiness, 'baseline_disposition' | 'baseline_rationale' | 'proof_status' | 'findings'> | null;
   // T-124 G5 FIX-A item 1: additive disposition channels for the non-ready
   // dossier states. `parked_with_reopen_condition` carries the concrete reopen
   // condition; `abandoned_with_trace` carries the abandon reason. Additive and
@@ -3391,6 +3398,7 @@ export const paperImplementationClaimCandidateProposalSchema = {
     forbidden_overclaims: stringArray,
     hidden_counter_evidence_refs: nonLegacyFunctionalRefArray,
     required_followup_refs: nonLegacyFunctionalRefArray,
+    scientific_review: { anyOf: [claimScientificReviewAssessmentSchema, { type: 'null' }] },
   },
 } as const;
 
@@ -3426,6 +3434,21 @@ export const paperImplementationDossierReadinessProposalSchema = {
     readiness_blocker_refs: nonLegacyFunctionalRefArray,
     readiness_warning_refs: nonLegacyFunctionalRefArray,
     readiness_notes: stringArray,
+    scientific_review: {
+      anyOf: [
+        {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            baseline_disposition: dossierScientificReviewReadinessSchema.properties.baseline_disposition,
+            baseline_rationale: dossierScientificReviewReadinessSchema.properties.baseline_rationale,
+            proof_status: dossierScientificReviewReadinessSchema.properties.proof_status,
+            findings: dossierScientificReviewReadinessSchema.properties.findings,
+          },
+        },
+        { type: 'null' },
+      ],
+    },
     // T-124 G5 FIX-A item 1: additive disposition channels (nullable, optional).
     reopen_condition: nullableStringId,
     abandon_reason: nullableStringId,

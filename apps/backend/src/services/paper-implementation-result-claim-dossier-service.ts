@@ -33,6 +33,11 @@ import type {
 import type {
   ExperimentV2ReasonCode,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-experiment-v2-contracts';
+import {
+  unresolvedBlockingScientificFindings,
+  type ProofSelfContainednessStatus,
+  type ScientificReviewFinding,
+} from '@paper-engineering-assistant/shared/research-lifecycle/scientific-review-obligations-contracts';
 
 import { AppError } from '../errors/app-error.js';
 import { normalizedPaperImplementationRefType } from './paper-implementation-runtime-utils.js';
@@ -138,6 +143,30 @@ const HIGH_RISK_OVERCLAIM_TERMS = [
 ] as const;
 const LEGACY_RECORD_NOT_ELIGIBLE_REASON_CODE: ExperimentV2ReasonCode =
   'LEGACY_RECORD_NOT_ELIGIBLE';
+const DEPLOYMENT_WORDING = /\b(?:deploy(?:ed|ing|ment|ments)?|production|real[ -]world|in practice|live (?:system|traffic))\b/iu;
+const NEGATIVE_CONTROL_WORDING = /\bnegative[ -]control\b/iu;
+
+function assertScientificReview(
+  review: { proof_status?: ProofSelfContainednessStatus | null; findings?: ScientificReviewFinding[] } | null | undefined,
+  appendixAfterLimitAllowed?: boolean,
+): void {
+  if (review?.proof_status === 'unmotivated_cas_constant') {
+    throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'The proof must motivate its computer-algebra constant.', {
+      dimension: 'proof_self_containedness',
+    });
+  }
+  if (appendixAfterLimitAllowed === false && review?.proof_status === 'external_only_central_proof') {
+    throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'The central proof must be self-contained in the body for this venue.', {
+      dimension: 'proof_self_containedness',
+    });
+  }
+  const blockers = unresolvedBlockingScientificFindings(review?.findings);
+  if (blockers.length > 0) {
+    throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Scientific review has unresolved blocking findings.', {
+      finding_ids: blockers.map((finding) => finding.finding_id),
+    });
+  }
+}
 const HIGH_RISK_OVERCLAIM_STATEMENT_PATTERNS = [
   /\b(universal|universally|always)\b/u,
   /\b(generalize|generalizes|generalized|generalization)\b/u,
@@ -237,6 +266,7 @@ export class PaperImplementationResultClaimDossierService {
     await this.assertClaimSupport(project.implementation_project_id, request, resultPackets);
     await this.assertStrongClaimConfirmation(project, request);
     this.assertClaimBoundary(request, resultPackets);
+    await this.assertClaimBoundaryGateResult(project.implementation_project_id, request);
     const claimTracePacket = request.claim_trace_packet_id
       ? await this.requireClaimTracePacket(project.implementation_project_id, request.claim_trace_packet_id)
       : null;
@@ -333,9 +363,11 @@ export class PaperImplementationResultClaimDossierService {
     this.assertDossierClaimPacketLineage(resultPackets, claimCandidates);
     this.assertDossierGate(request, resultPackets, claimCandidates, claimTracePackets);
     this.assertDossierClosedPacketAccounting(request, resultPacketViews);
-    // Resolve only the declared readiness authorities: the keyed gate result
-    // and the explicit immutable v2 Cycle-closure snapshots.
-    await this.assertReadinessGateResult(project.implementation_project_id, request);
+    if (request.dossier_status === 'ready_for_writing') {
+      await this.assertReadinessGateResult(project.implementation_project_id, request);
+      await Promise.all(claimCandidates.map((candidate) =>
+        this.assertClaimBoundaryGateResult(project.implementation_project_id, candidate)));
+    }
     await this.assertClosedCycleSnapshotRefs(project.implementation_project_id, request);
     const createdAt = this.now();
     const source = this.buildDossierSource(
@@ -383,6 +415,7 @@ export class PaperImplementationResultClaimDossierService {
       created_by: request.created_by ?? 'system',
       created_at: createdAt,
     };
+    await this.consumeDossierNegativeResultConfirmation(project, request, createdAt);
     return this.resultClaimRepository.createImplementationDossier(dossier);
   }
 
@@ -770,13 +803,56 @@ export class PaperImplementationResultClaimDossierService {
     );
   }
 
+  private async assertClaimBoundaryGateResult(
+    implementationProjectId: string,
+    claim: Pick<CreateClaimCandidateRequest, 'boundary' | 'trace_manifest_id'>,
+  ): Promise<void> {
+    const gateResultId = claim.boundary.boundary_gate_result_id;
+    if (!gateResultId) return;
+    await requirePassedTraceGateResult(
+      this.traceRepository,
+      implementationProjectId,
+      gateResultId,
+      claim.trace_manifest_id,
+      'ClaimCandidate boundary',
+    );
+  }
+
+  private async consumeDossierNegativeResultConfirmation(
+    project: ImplementationProject,
+    request: CreateImplementationDossierRequest,
+    consumedAt: string,
+  ): Promise<void> {
+    const review = request.readiness.scientific_review;
+    const ledger = request.experiment_section;
+    // Ready dossiers already account for failed and inconclusive Packet refs
+    // and the comparison fact from each negative Closure.
+    if (request.dossier_status !== 'ready_for_writing'
+      || !review?.require_negative_result_confirmation
+      || ledger.failed_run_refs.length + ledger.inconclusive_run_refs.length + ledger.negative_result_refs.length === 0) {
+      return;
+    }
+    const confirmation = review.negative_results_human_confirmation_ref;
+    if (!confirmation || this.normalizedRefType(confirmation.ref_type) !== 'humanconfirmationrecord') {
+      throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Ready ImplementationDossier requires human confirmation of negative, failed, or inconclusive results.');
+    }
+    const target = this.ref('implementation_dossier', request.dossier_id, project.title_card_id);
+    await consumeHumanConfirmation(
+      this.confirmationRepository,
+      project.implementation_project_id,
+      confirmation.ref_id,
+      'negative_result_confirmation',
+      'Ready ImplementationDossier negative results',
+      target,
+      target,
+      consumedAt,
+    );
+  }
+
   private async assertReadinessGateResult(
     implementationProjectId: string,
     request: CreateImplementationDossierRequest,
   ): Promise<void> {
-    if (request.dossier_status !== 'ready_for_writing') {
-      return;
-    }
     const readinessGateResultId = request.readiness.readiness_gate_result_id;
     if (!this.hasText(readinessGateResultId)) {
       return;
@@ -794,6 +870,34 @@ export class PaperImplementationResultClaimDossierService {
     request: CreateClaimCandidateRequest,
     resultPackets: ResultInterpretationPacket[],
   ): void {
+    const review = request.boundary.scientific_review;
+    assertScientificReview(review);
+    const negativeResult = request.claim_type === 'negative_result_claim';
+    const negativeControl = request.scope.negative_scope_notes.some((note) =>
+      NEGATIVE_CONTROL_WORDING.test(note) && !/\bnot (?:an? )?negative[ -]control\b/iu.test(note));
+    if (review?.proxy_class === 'unsupported_proxy') {
+      throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'An unsupported proxy cannot support a ClaimCandidate.', {
+        dimension: 'proxy_validity',
+      });
+    }
+    if (review?.proxy_class === 'negative_control'
+      && !negativeResult && (request.claim_strength === 'strong' || !negativeControl)) {
+      throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Negative-control claims require explicit negative-result framing or a bounded non-strong negative-control scope.', {
+        dimension: 'proxy_validity',
+      });
+    }
+    if (review?.proxy_class === 'controlled_surrogate') {
+      if (DEPLOYMENT_WORDING.test(request.claim_statement)) {
+        throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Controlled-surrogate evidence cannot assert production or deployment claims.', {
+          dimension: 'proxy_validity',
+        });
+      }
+      if (![...request.scope.excluded_scope_notes, ...request.scope.negative_scope_notes].some((note) => this.hasText(note))) {
+        throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Controlled-surrogate claims require an explicit scope limitation note.', {
+          dimension: 'proxy_validity',
+        });
+      }
+    }
     const strengthRank = { tentative: 0, moderate: 1, strong: 2 } as const;
     const ceilingViolation = resultPackets.find((packet) => (
       strengthRank[request.claim_strength]
@@ -862,6 +966,34 @@ export class PaperImplementationResultClaimDossierService {
       );
     }
     this.assertReadyDossierClaimDisposition(request, claimCandidates);
+    const rejectedClaimIds = new Set(
+      request.claim_section.rejected_claim_refs
+        .filter((ref) => this.normalizedRefType(ref.ref_type) === 'claimcandidate')
+        .map((ref) => ref.ref_id),
+    );
+    const admittedCandidates = claimCandidates.filter(
+      (candidate) => !rejectedClaimIds.has(candidate.claim_candidate_id),
+    );
+    const review = request.readiness.scientific_review;
+    const dossierResolvesBaseline = review?.baseline_disposition === 'included'
+      || review?.baseline_disposition === 'falsified_regime'
+      || (review?.baseline_disposition === 'not_applicable_with_reason' && this.hasText(review.baseline_rationale));
+    if (review?.baseline_disposition === 'open'
+      || (review?.baseline_disposition === 'not_applicable_with_reason' && !this.hasText(review.baseline_rationale))
+      || (!dossierResolvesBaseline && admittedCandidates.some((candidate) => {
+        const cRev = candidate.boundary.scientific_review;
+        return cRev?.baseline_disposition === 'open'
+          || (cRev?.baseline_disposition === 'not_applicable_with_reason' && !this.hasText(cRev.baseline_rationale));
+      }))) {
+      throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Ready ImplementationDossier requires a resolved baseline disposition and a rationale for any exemption.', {
+        dimension: 'baseline_adequacy',
+      });
+    }
+    const appendixAllowed = review?.venue_profile?.appendix_after_limit_allowed;
+    assertScientificReview(review, appendixAllowed);
+    for (const candidate of admittedCandidates) {
+      assertScientificReview(candidate.boundary.scientific_review, appendixAllowed);
+    }
     this.assertReadyDossierClaimCeiling(request, resultPackets, claimCandidates);
     this.assertReadyDossierOverclaimAccounting(request, resultPackets, claimCandidates);
     const tracePacketsById = new Map(claimTracePackets.map((packet) => [

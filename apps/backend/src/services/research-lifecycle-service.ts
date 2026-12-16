@@ -23,6 +23,10 @@ import {
   type WritingPackageBuildRequest,
   type WritingPackageBuildResponse,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-project-contracts';
+import {
+  evaluateSubmissionReadiness,
+  unresolvedBlockingScientificFindings,
+} from '@paper-engineering-assistant/shared/research-lifecycle/scientific-review-obligations-contracts';
 import { AppError } from '../errors/app-error.js';
 import type {
   PaperProjectRecord,
@@ -429,9 +433,11 @@ export class ResearchLifecycleService {
       proposal_url: current?.proposal_url ?? `paper-project://${paperId}/proposal`,
       paper_url: current?.paper_url ?? null,
       repo_url: current?.repo_url ?? null,
-      review_url:
-        current?.review_url ??
-        (latestReview ? `paper-project://${paperId}/review/${latestReview.id}` : null),
+      review_url: current
+        ? current.review_url
+        : latestReview && latestReview.submissionReview?.submission_readiness_status !== 'invalidated'
+          ? `paper-project://${paperId}/review/${latestReview.id}`
+          : null,
     };
 
     return {
@@ -450,10 +456,32 @@ export class ResearchLifecycleService {
       throw new AppError(400, 'INVALID_PAYLOAD', 'At least one reviewer is required.');
     }
 
+    const { venue_profile, submission_readiness, scientific_findings } = payload;
+    const accepted = payload.decision === 'approve';
+    if (accepted && Boolean(venue_profile) !== Boolean(submission_readiness)) {
+      throw new AppError(400, 'INVALID_PAYLOAD', 'Submission approval requires both venue_profile and submission_readiness.');
+    }
+    const evaluation = venue_profile && submission_readiness
+      ? evaluateSubmissionReadiness({ venue_profile, submission_readiness, scientific_findings })
+      : null;
+    const blockingReasons = evaluation?.blocking_reasons
+      ?? unresolvedBlockingScientificFindings(scientific_findings).map((finding) => finding.summary);
+    if (submission_readiness && !venue_profile) {
+      blockingReasons.push('A venue profile is required to verify submission evidence.');
+    }
+    if (accepted && blockingReasons.length > 0) {
+      await this.repository.upsertArtifactBundle(paperId, { review_url: null });
+      throw new AppError(422, 'GATE_CONSTRAINT_FAILED', 'The submission has unresolved readiness constraints.', {
+        blocking_reasons: blockingReasons,
+      });
+    }
+    const readinessStatus = submission_readiness && blockingReasons.length > 0
+      ? 'invalidated'
+      : accepted && evaluation?.ok ? 'verified' : 'unverified';
+
     const reviewedAt = this.now();
     const reviewId = this.nextReleaseReviewId();
     const auditRef = `AUD-${reviewId}`;
-    const accepted = payload.decision === 'approve';
 
     const reviewRecord: ReleaseReviewRecord = {
       id: reviewId,
@@ -465,12 +493,21 @@ export class ResearchLifecycleService {
       comment: payload.comment,
       reviewedAt,
       auditRef,
+      ...(venue_profile || submission_readiness || scientific_findings ? {
+        submissionReview: structuredClone({
+          venue_profile,
+          submission_readiness,
+          scientific_findings,
+          submission_readiness_status: readinessStatus,
+          blocking_reasons: blockingReasons,
+        }),
+      } : {}),
     };
 
     await this.repository.createReleaseReview(reviewRecord);
 
     await this.repository.upsertArtifactBundle(paperId, {
-      review_url: `paper-project://${paperId}/review/${reviewId}`,
+      review_url: readinessStatus === 'invalidated' ? null : `paper-project://${paperId}/review/${reviewId}`,
     });
 
     await this.appendTimelineEvent(paperId, {
@@ -495,6 +532,8 @@ export class ResearchLifecycleService {
         approved_by: accepted ? payload.reviewers[0] : undefined,
         approved_at: accepted ? reviewedAt : undefined,
         audit_ref: auditRef,
+        submission_readiness_status: readinessStatus,
+        ...(blockingReasons.length > 0 ? { blocking_reasons: blockingReasons } : {}),
       },
     };
   }

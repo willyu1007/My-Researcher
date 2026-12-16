@@ -11,6 +11,7 @@ export const PAPER_IMPLEMENTATION_HUMAN_CONFIRMATION_SCOPES = [
   'motive_evolution_decision',
   'work_order_admission',
   'dossier_export',
+  'negative_result_confirmation',
   'expensive_run',
 ] as const;
 export type PaperImplementationHumanConfirmationScope =

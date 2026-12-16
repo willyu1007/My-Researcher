@@ -327,8 +327,8 @@ async function recordProjectionRef(
 }
 
 const N8_VALUE_ASSESSMENT_SYSTEM_BODY_GOLDEN = {
-  without_decision_memory: '94e3a3799ea9057c36f371e8e1e535512262c36bae0d64fcd596039e623d76b4',
-  with_decision_memory: '7b6187c6fe7ee2ced1700000b42cfddec83cc10b40ac30edb111e3bd7ff93ba1',
+  without_decision_memory: '32c68287fe8fe2b2cf8594d8c2911bcfa3745cd144706cb6783c127bedef1b34',
+  with_decision_memory: '15722b7b74836c5a10c6d431adad70adec4b07d822de085df38cdc38c1f705f9',
 } as const;
 
 const N8_VALUE_ASSESSMENT_DECISION_MEMORY_CLAUSE =

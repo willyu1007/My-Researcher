@@ -15,6 +15,18 @@ import {
   implementationFeedbackEventSchema,
   type RecordImplementationFeedbackEventResponse,
 } from './paper-implementation-contracts.js';
+import {
+  baselineAdequacyDispositionSchema,
+  proofSelfContainednessStatusSchema,
+  proxyOperationalizationClassSchema,
+  scientificReviewFindingsSchema,
+  venueProfileSchema,
+  type BaselineAdequacyDisposition,
+  type ProofSelfContainednessStatus,
+  type ProxyOperationalizationClass,
+  type ScientificReviewFinding,
+  type VenueProfile,
+} from './scientific-review-obligations-contracts.js';
 
 export const PAPER_IMPLEMENTATION_RESULT_INTERPRETATION_GATE_STATUSES = [
   'passed',
@@ -188,6 +200,14 @@ export interface ClaimCandidateScope {
   excluded_scope_notes: string[];
 }
 
+export interface ClaimScientificReviewAssessment {
+  proxy_class?: ProxyOperationalizationClass | null;
+  baseline_disposition?: BaselineAdequacyDisposition | null;
+  baseline_rationale?: string | null;
+  proof_status?: ProofSelfContainednessStatus | null;
+  findings?: ScientificReviewFinding[];
+}
+
 export interface ClaimBoundaryAssessment {
   boundary_gate_result_id?: string | null;
   rationale: string;
@@ -195,6 +215,7 @@ export interface ClaimBoundaryAssessment {
   hidden_counter_evidence_refs: TopicSelectionFunctionalRef[];
   required_followup_refs: TopicSelectionFunctionalRef[];
   human_confirmation_ref?: TopicSelectionFunctionalRef | null;
+  scientific_review?: ClaimScientificReviewAssessment | null;
 }
 
 export interface ClaimCandidate {
@@ -269,11 +290,22 @@ export interface ImplementationDossierClaimSection {
   claim_ceiling: PaperImplementationClaimStrength;
 }
 
+export interface DossierScientificReviewReadiness {
+  venue_profile?: VenueProfile | null;
+  baseline_disposition?: BaselineAdequacyDisposition | null;
+  baseline_rationale?: string | null;
+  proof_status?: ProofSelfContainednessStatus | null;
+  negative_results_human_confirmation_ref?: TopicSelectionFunctionalRef | null;
+  require_negative_result_confirmation?: boolean;
+  findings?: ScientificReviewFinding[];
+}
+
 export interface ImplementationDossierReadiness {
   readiness_gate_result_id?: string | null;
   blocker_refs: TopicSelectionFunctionalRef[];
   warning_refs: TopicSelectionFunctionalRef[];
   readiness_notes: string[];
+  scientific_review?: DossierScientificReviewReadiness | null;
 }
 
 export interface ImplementationDossier {
@@ -627,6 +659,22 @@ export const claimCandidateScopeSchema = {
   },
 } as const;
 
+const scientificReviewAssessmentProperties = {
+  baseline_disposition: { anyOf: [baselineAdequacyDispositionSchema, { type: 'null' }] },
+  baseline_rationale: { type: ['string', 'null'] },
+  proof_status: { anyOf: [proofSelfContainednessStatusSchema, { type: 'null' }] },
+  findings: scientificReviewFindingsSchema,
+} as const;
+
+export const claimScientificReviewAssessmentSchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    ...scientificReviewAssessmentProperties,
+    proxy_class: { anyOf: [proxyOperationalizationClassSchema, { type: 'null' }] },
+  },
+} as const;
+
 export const claimBoundaryAssessmentSchema = {
   type: 'object',
   additionalProperties: false,
@@ -643,6 +691,7 @@ export const claimBoundaryAssessmentSchema = {
     hidden_counter_evidence_refs: functionalRefArray,
     required_followup_refs: functionalRefArray,
     human_confirmation_ref: nullableFunctionalRef,
+    scientific_review: { anyOf: [claimScientificReviewAssessmentSchema, { type: 'null' }] },
   },
 } as const;
 
@@ -761,6 +810,17 @@ export const implementationDossierClaimSectionSchema = {
   },
 } as const;
 
+export const dossierScientificReviewReadinessSchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    ...scientificReviewAssessmentProperties,
+    venue_profile: { anyOf: [venueProfileSchema, { type: 'null' }] },
+    negative_results_human_confirmation_ref: nullableFunctionalRef,
+    require_negative_result_confirmation: { type: 'boolean' },
+  },
+} as const;
+
 export const implementationDossierReadinessSchema = {
   type: 'object',
   additionalProperties: false,
@@ -770,6 +830,7 @@ export const implementationDossierReadinessSchema = {
     blocker_refs: functionalRefArray,
     warning_refs: functionalRefArray,
     readiness_notes: stringArray,
+    scientific_review: { anyOf: [dossierScientificReviewReadinessSchema, { type: 'null' }] },
   },
 } as const;
 

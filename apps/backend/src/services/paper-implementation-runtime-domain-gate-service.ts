@@ -446,6 +446,7 @@ export class PaperImplementationRuntimeDomainGateService {
       hidden_counter_evidence_refs: this.dedupeRefs(value.hidden_counter_evidence_refs),
       required_followup_refs: this.dedupeRefs(value.required_followup_refs),
       human_confirmation_ref: value.human_confirmation_ref ?? null,
+      ...(value.scientific_review ? { scientific_review: value.scientific_review } : {}),
     };
   }
 
@@ -455,6 +456,7 @@ export class PaperImplementationRuntimeDomainGateService {
       blocker_refs: this.dedupeRefs(value.blocker_refs),
       warning_refs: this.dedupeRefs(value.warning_refs),
       readiness_notes: [...value.readiness_notes],
+      ...(value.scientific_review ? { scientific_review: value.scientific_review } : {}),
     };
   }
 

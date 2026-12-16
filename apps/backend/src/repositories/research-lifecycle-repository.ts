@@ -7,7 +7,9 @@ import type {
 import type {
   ArtifactBundle,
   PaperRuntimeMetric,
+  ReleaseGateReviewResponse,
   ReleaseReviewDecision,
+  ReleaseReviewPayload,
   TimelineSeverity,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-project-contracts';
 
@@ -76,6 +78,8 @@ export type ReleaseReviewRecord = {
   comment?: string;
   reviewedAt: string;
   auditRef: string;
+  submissionReview?: Pick<ReleaseReviewPayload, 'venue_profile' | 'submission_readiness' | 'scientific_findings'>
+    & Pick<ReleaseGateReviewResponse['gate_result'], 'submission_readiness_status' | 'blocking_reasons'>;
 };
 
 export interface ResearchLifecycleRepository {

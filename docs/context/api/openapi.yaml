@@ -1348,6 +1348,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -14187,6 +14189,14 @@ components:
           minLength: 1
         comment:
           type: string
+        venue_profile:
+          $ref: '#/components/schemas/VenueProfile'
+        submission_readiness:
+          $ref: '#/components/schemas/SubmissionArtifactEvidence'
+        scientific_findings:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScientificReviewFinding'
       additionalProperties: false
 
     ReleaseGateReviewResult:
@@ -14204,6 +14214,12 @@ components:
           format: date-time
         audit_ref:
           type: string
+        submission_readiness_status:
+          enum: [verified, invalidated, unverified]
+        blocking_reasons:
+          type: array
+          items:
+            type: string
       additionalProperties: false
 
     ReleaseGateReviewResponse:
@@ -14213,6 +14229,78 @@ components:
         gate_result:
           $ref: '#/components/schemas/ReleaseGateReviewResult'
       additionalProperties: false
+
+    VenueProfile:
+      type: object
+      required: [venue, year, track, contribution_style, max_nonreference_pages, appendix_after_limit_allowed, anonymous_submission, open_license_required]
+      additionalProperties: false
+      properties:
+        venue: {type: string, minLength: 1}
+        year: {type: integer, minimum: 1}
+        track: {type: string, minLength: 1}
+        contribution_style:
+          enum: [theory_and_empirical, pure_theory, empirical_systems, benchmark_resource]
+        max_nonreference_pages: {type: integer, minimum: 1}
+        appendix_after_limit_allowed: {type: boolean}
+        anonymous_submission: {type: boolean}
+        open_license_required: {type: boolean}
+
+    SubmissionArtifactEvidence:
+      type: object
+      required: [reviewed_pdf_sha256, nonreference_page_count, has_appendix_after_limit, anonymity_verified, central_theorem_proof_status, dataset_licenses]
+      additionalProperties: false
+      properties:
+        reviewed_pdf_sha256: {type: string, minLength: 64, maxLength: 64, pattern: '^[a-fA-F0-9]{64}$'}
+        current_pdf_sha256: {type: [string, 'null'], minLength: 64, maxLength: 64, pattern: '^[a-fA-F0-9]{64}$'}
+        nonreference_page_count: {type: integer, minimum: 0}
+        has_appendix_after_limit: {type: boolean}
+        anonymity_verified: {type: boolean}
+        anonymous_artifact_url: {type: [string, 'null']}
+        central_theorem_proof_status:
+          $ref: '#/components/schemas/ProofSelfContainednessStatus'
+        dataset_licenses:
+          type: array
+          items:
+            type: object
+            required: [dataset_id, redistributable, license_tag]
+            additionalProperties: false
+            properties:
+              dataset_id: {type: string, minLength: 1}
+              redistributable: {type: boolean}
+              license_tag: {type: string, minLength: 1}
+
+    ProofSelfContainednessStatus:
+      enum: [self_contained_in_body, motivated_certificate_in_body, external_only_central_proof, unmotivated_cas_constant, not_applicable]
+
+    ScientificReviewFinding:
+      type: object
+      required: [finding_id, dimension, severity, summary, disposition]
+      additionalProperties: false
+      properties:
+        finding_id: {type: string, minLength: 1}
+        dimension:
+          enum: [proxy_validity, baseline_adequacy, venue_alignment, proof_self_containedness, prior_art_coverage]
+        severity:
+          enum: [blocking, warning, info]
+        summary: {type: string, minLength: 1}
+        disposition:
+          enum: [resolved, bounded_scope, negative_control_only, not_applicable_with_reason, open]
+        proxy_class:
+          enum: [direct_measurement, validated_proxy, controlled_surrogate, negative_control, unsupported_proxy, null]
+        baseline_disposition:
+          enum: [included, falsified_regime, not_applicable_with_reason, open, null]
+        proof_status:
+          anyOf:
+            - $ref: '#/components/schemas/ProofSelfContainednessStatus'
+            - type: 'null'
+        adjacent_communities_searched:
+          type: array
+          items: {type: string, minLength: 1}
+        rationale: {type: [string, 'null']}
+        evidence_refs:
+          type: array
+          items:
+            $ref: '#/components/schemas/TopicSelectionFunctionalRef'
 
     LiteratureCollectionImportItem:
       type: object
@@ -20660,6 +20748,7 @@ components:
                       - motive_evolution_decision
                       - work_order_admission
                       - dossier_export
+                      - negative_result_confirmation
                       - expensive_run
                   - type: 'null'
               subject:

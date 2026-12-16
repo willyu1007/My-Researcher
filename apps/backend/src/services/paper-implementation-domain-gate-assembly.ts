@@ -33,6 +33,9 @@ import type {
   TopicSelectionActorType,
   TopicSelectionFunctionalRef,
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
+import type {
+  VenueProfile,
+} from '@paper-engineering-assistant/shared/research-lifecycle/scientific-review-obligations-contracts';
 
 import { normalizedPaperImplementationRefType } from './paper-implementation-runtime-utils.js';
 import {
@@ -57,6 +60,7 @@ export interface PaperImplementationClaimBoundaryDomainGateContext {
   trace_manifest_id: string;
   claim_trace_packet_id: string | null;
   human_confirmation_ref: TopicSelectionFunctionalRef | null;
+  boundary_gate_result_id?: string;
   /**
    * T-124 G4.6 run-012 fix: the declared run-evidence refs (REU level) — the
    * structural evidence floor for the claim's support position when the
@@ -96,6 +100,7 @@ export interface PaperImplementationDossierReadinessDomainGateContext {
   packet_failed_run_refs: TopicSelectionFunctionalRef[];
   packet_inconclusive_run_refs: TopicSelectionFunctionalRef[];
   packet_negative_result_refs: TopicSelectionFunctionalRef[];
+  venue_profile?: VenueProfile | null;
 }
 
 /**
@@ -303,6 +308,7 @@ export function extractClaimBoundaryDomainGateContext(
   const traceRef = singleRefOfType(sourceRefs, 'trace_manifest', issues);
   const claimTraceRef = optionalRefOfType(sourceRefs, 'claim_trace_packet', issues);
   const confirmationRef = optionalRefOfType(sourceRefs, 'human_confirmation_record', issues);
+  const gateRef = optionalRefOfType(sourceRefs, 'gate_result', issues);
   const packetRefs = refsOfType(sourceRefs, 'result_interpretation_packet');
   if (packetRefs.length === 0) {
     issues.push('source_refs must contain at least one result_interpretation_packet ref.');
@@ -318,6 +324,7 @@ export function extractClaimBoundaryDomainGateContext(
       trace_manifest_id: traceRef!.ref_id,
       claim_trace_packet_id: claimTraceRef?.ref_id ?? null,
       human_confirmation_ref: confirmationRef ? cloneRef(confirmationRef) : null,
+      ...(gateRef ? { boundary_gate_result_id: gateRef.ref_id } : {}),
       run_evidence_refs: cloneRefs(refsOfType(sourceRefs, 'run_evidence_unit')),
     },
   };
@@ -338,7 +345,7 @@ export function extractClaimBoundaryDomainGateContext(
  * ruled out). The filtered (possibly empty) result is returned verbatim; an
  * empty support set is then caught fail-closed by the slot pre-check as a
  * retryable `P1_DOMAIN_GATE_REQUEST_MISSING` (the adjudicator must cite REU
- * evidence one-by-one — prompt v4).
+ * evidence one-by-one).
  */
 function claimSupportEvidenceRefs(
   proposalSupportRefs: TopicSelectionFunctionalRef[],
@@ -510,6 +517,7 @@ export function assembleCreateClaimCandidateRequest(input: {
       excluded_scope_notes: [...proposal.scope.excluded_scope_notes],
     },
     boundary: {
+      ...(context.boundary_gate_result_id ? { boundary_gate_result_id: context.boundary_gate_result_id } : {}),
       rationale: proposal.boundary_rationale,
       forbidden_overclaims: [...proposal.forbidden_overclaims],
       hidden_counter_evidence_refs: cloneRefs(proposal.hidden_counter_evidence_refs),
@@ -517,6 +525,9 @@ export function assembleCreateClaimCandidateRequest(input: {
       human_confirmation_ref: context.human_confirmation_ref
         ? cloneRef(context.human_confirmation_ref)
         : null,
+      ...(proposal.scientific_review !== undefined
+        ? { scientific_review: structuredClone(proposal.scientific_review) }
+        : {}),
     },
     trace_manifest_id: context.trace_manifest_id,
     claim_trace_packet_id: context.claim_trace_packet_id,
@@ -564,6 +575,14 @@ export function assembleCreateImplementationDossierRequest(input: {
       blocker_refs: cloneRefs(proposal.readiness_blocker_refs),
       warning_refs: cloneRefs(proposal.readiness_warning_refs),
       readiness_notes: [...proposal.readiness_notes],
+      ...(proposal.scientific_review !== undefined || context.venue_profile
+        ? {
+            scientific_review: {
+              ...(proposal.scientific_review ? structuredClone(proposal.scientific_review) : {}),
+              ...(context.venue_profile ? { venue_profile: structuredClone(context.venue_profile) } : {}),
+            },
+          }
+        : {}),
     },
     trace_manifest_id: context.trace_manifest_id,
     // FIX-A item 1: pass the disposition channels through; the slot pre-check

@@ -86,7 +86,7 @@ test('research arena prompts keep independent scout and killer authority boundar
   );
 
   assert.equal(scout.version, 'v4');
-  assert.equal(killer.version, 'v3');
+  assert.equal(killer.version, 'v4');
   assert.match(scout.system, /independent first-pass opportunity scout/u);
   assert.match(scout.system, /provisional candidate/u);
   assert.match(killer.system, /independent first-pass prior-art and topic killer/u);
