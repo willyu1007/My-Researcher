@@ -47,6 +47,9 @@
   "ideas": [
     {
       "idea": "Route a real research node (an N6/N8 debate role) to the codex_cli line once the calibration_gate_release sign-off lifts the T-128 W-14 dormancy gate. Blocked today because the debate prompts are pre-calibration skeletons — a reason that applies to codex_cli as much as to provider_llm. Activation is a researcher decision, not a process-completion one."
+    },
+    {
+      "idea": "Extend T-161 scientific-review and submission-readiness hardening with durable Prisma persistence for ReleaseReviewRecord / SubmissionReadiness audit history across backend restarts, an automated manuscript PDF preflight extractor (SHA-256, non-reference page count, post-limit appendix check, anonymous artifact URL check) surfaced in the Desktop release-gate UI, and proactive upstream cross-community formulation-equivalence query generation during topic-selection search-plan authoring."
     }
   ],
   "tasks": [
