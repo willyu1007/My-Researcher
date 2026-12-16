@@ -5,8 +5,8 @@ Build a formal CS top-conference English LaTeX paper writing management and cros
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 4 upstream validation — Paper 2 (P516) Cycle 1 (`a5e6bd69`) remains deferred (Option A); fresh `readout-v2` comparison completed on `Qwen/Qwen2.5-7B-Instruct` BF16 via Colab L4 (`62cb0c48`, Gate P1 100%, Gate G2 failed on 7B; A100 503 blocked 14B replication). Phases 1–3B closed; writing handoff and both Phase 4 checks remain open.
-- Next step: Decide with the researcher after 7B Gate G2 failure whether to unlock Colab A100 for predeclared `Qwen/Qwen2.5-14B-Instruct` BF16 replication, evaluate a stronger authorized frozen reader, or advance directly to Priority 1/2A (`MuSiQue 28` + `TempReason 118`) mechanism & 5-document obstruction certification while keeping Cycle 1 `a5e6bd69` deferred.
+- Current phase: Phase 4 upstream validation — Paper 2 (P516) Cycle 1 (`a5e6bd69`) remains deferred (Option A); `readout-v2` L4 `7B` run (`62cb0c48`), Group A/B prior-art originality audits (`gpt-6.3-astra` & `gemini-4-carbon-high`), and `MuSiQue 28` + `TempReason 118` real-list exact rational clean-cover & obstruction certification (`6d78d860`, 14/14 tests) are complete; self-contained browser A100 `14B` notebook staged (`colab-cli 0.8.1` `/tun/m/assign` still 503). Phases 1–3B closed; writing handoff and both Phase 4 checks remain open.
+- Next step: Optionally run the staged self-contained A100 browser notebook (`p2_readout_v2_qwen14b_a100.ipynb`) for predeclared `Qwen/Qwen2.5-14B-Instruct` BF16 replication, and align with the researcher on Paper 2's consolidated theorem + empirical positioning before any formal intervention or writing kickoff (keeping Cycle 1 `a5e6bd69` deferred).
 - Blocker: none
 
 ## Done when

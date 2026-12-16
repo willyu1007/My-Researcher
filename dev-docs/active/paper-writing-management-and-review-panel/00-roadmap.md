@@ -166,10 +166,10 @@
 ## Kickoff gate
 
 - Status: pending
-- Authorized boundary: through phase 3b (plus development-only `readout-v2` & natural-source priority audit)
-- [ ] Decisions: Cycle 1 (`a5e6bd69`) stays deferred (Option A). After `7B` failed Gate G2 and Colab A100 returned HTTP 503 for `14B`, confirm the next reader-capacity / natural-mechanism step before advancing to formal intervention or writing.
+- Authorized boundary: through phase 3b (plus development-only `readout-v2`, natural-source priority audit, prior-art originality audit, and real-list exact rational certification)
+- [ ] Decisions: Cycle 1 (`a5e6bd69`) stays deferred (Option A). Option 3 (Group A/B prior-art originality audit + `MuSiQue 28`/`TempReason 118` real-list exact rational certificates) is complete (`6d78d860`). Awaiting optional browser A100 `Qwen/Qwen2.5-14B-Instruct` BF16 replication (`p2_readout_v2_qwen14b_a100.ipynb`, since `colab-cli 0.8.1` `/tun/m/assign` still returns 503) and researcher confirmation on the formal Paper 2 framing before advancing to formal intervention or writing.
 - [x] Design: Phase 1–3 settled design (CLI core, upstream knowledge compiler, Prisma persistence, HTTP API, Electron IPC allowlist, and calm 2-column desktop workbench) is recorded in `02-architecture.md`.
-- [ ] Route: Phases 1–3B are closed. `readout-v2` proved grammar masking alone adds `+0.00 pp` over normalized prompts while `2-ref` hurts missing-link abstention by `15.6–54.4 pp`, and `7B` remains capacity-limited on role binding (`bad_type`/`bad_link`). Reconcile reader/natural-mechanism route before formal intervention or writing.
+- [ ] Route: Phases 1–3B are closed. `readout-v2` proved grammar masking alone adds `+0.00 pp` over normalized prompts while `2-ref` hurts missing-link abstention by `15.6–54.4 pp`, and `7B` remains capacity-limited on role binding (`bad_type`/`bad_link`); Option 3 established headline novel theorem scope (Thm 38, Thm 44, `(2,5,4)` ε-trichotomy + arbitrary tie-breaking `π` `<=5` bound + `O(n)` 11-sweep extraction) and certified `2,226/2,226` real-list obstructions (`<=5`) across `MuSiQue 28` and `TempReason 118`. Reconcile reader-scale replication (`14B` A100) and Paper 2 thesis route before formal intervention or writing.
 - [x] Verification: All Phase 1–3 verification items have passed; remaining Phase 4 verification items (`phase4-paper2-full-lifecycle-dogfood`, `phase4-live-multi-family-authenticated-smoke`) are scheduled in `verification.md`.
 
 ## Risks and recovery
