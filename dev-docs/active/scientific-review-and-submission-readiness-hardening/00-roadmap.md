@@ -22,7 +22,7 @@
 
 | Decision question | Options / tradeoffs | Current direction | Status | Owner / required confirmation | Closure evidence | Consequences |
 |---|---|---|---|---|---|---|
-| Project hub placement | Map task to `F-001 Research Lifecycle Governance Core` vs. create a separate review Feature | Propose `F-001 Research Lifecycle Governance Core`, which already owns Stage DAG + Value Gate governance, P1 dossier readiness, and release review gates | proposed | User confirmation on task opening | `ctl-project-governance.mjs map` + `lint` | Keeps lifecycle review governance unified under `M-001` / `F-001` |
+| Project hub placement | Map task to `F-001 Research Lifecycle Governance Core` vs. create a separate review Feature | Map to `F-001 Research Lifecycle Governance Core`, which owns Stage DAG + Value Gate governance, P1 dossier readiness, and release review gates | decided | User confirmed on task opening (`2026-12-16`) | `ctl-project-governance.mjs map` + `lint` (`beef4a0d`) | Keeps lifecycle review governance unified under `M-001` / `F-001` |
 | Persistence strategy for scientific findings and submission readiness | Extend existing versioned JSON contracts on checkpoints, P1 reviews, dossiers, and release-review payloads vs. add new Prisma tables | Reuse existing versioned contract payloads first; introduce schema migration only if relational querying across findings is required | decided | User-aligned four-point review design | Passing contract/unit/integration tests without redundant tables | Minimizes migration risk while preserving full auditability |
 | Frozen acceptance suite | Open-ended review tweaking vs. frozen `R1`–`R8` fixture checks | Freeze `R1`–`R8` fixtures (proxy narrowing, metadata control allowance, over-fetching baseline obligation, pure-theory exemption, external-only proof block, motivated certificate allowance, cross-community search obligation, PDF hash/page-limit invalidation) | decided | User-approved alignment | Automated unit/integration tests covering `R1`–`R8` | Prevents review scope creep and enforces deterministic pass/fail criteria |
 
@@ -79,9 +79,9 @@
 
 ## Kickoff gate
 
-- Status: pending
-- Authorized boundary: none
-- [ ] Decisions: user confirms `F-001` project placement and task opening checkpoint.
+- Status: ready
+- Authorized boundary: complete task
+- [x] Decisions: user confirmed `F-001` project placement and implementation kickoff (`2026-12-16`).
 - [x] Design: settled design and interfaces are reflected in `02-architecture.md`.
 - [x] Route: the major route connects the current Goal to the completion contract, and the first implementation phase is executable with exit, verification, and recovery criteria.
 - [x] Verification: verification needed for the proposed route is identified in `verification.md`.

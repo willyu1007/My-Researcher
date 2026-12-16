@@ -18,13 +18,13 @@ next step here.
 <!-- AUTO-GENERATED:START dashboard -->
 ## Summary
 
-- Tasks: 154 (planned: 2, in-progress: 0, blocked: 1, done: 3, archived: 148)
+- Tasks: 154 (planned: 1, in-progress: 1, blocked: 1, done: 3, archived: 148)
 
 ## Recently registered or status-changed tasks
 
 | Task | Status | Feature | Dev Docs |
 | --- | --- | --- | --- |
-| T-161 scientific-review-and-submission-readiness-hardening | planned | F-001 | dev-docs/active/scientific-review-and-submission-readiness-hardening |
+| T-161 scientific-review-and-submission-readiness-hardening | in-progress | F-001 | dev-docs/active/scientific-review-and-submission-readiness-hardening |
 | T-153 topic-selection-codex-product-workflow | done | F-003 | dev-docs/active/topic-selection-codex-product-workflow |
 | T-129 topic-selection-calibration-release | blocked | F-001 | dev-docs/active/topic-selection-calibration-release |
 | T-151 codex-cli-execution-line | archived | F-003 | dev-docs/archive/codex-cli-execution-line |

@@ -4,9 +4,9 @@
 Enforce five structured scientific review obligations across topic-selection and paper-implementation review stages and bind paper-project submission readiness to concrete manuscript, proof, license, and venue-compliance evidence.
 
 ## Progress
-- State: planned
-- Current phase: task-opening and placement alignment
-- Next step: Confirm project placement under F-001 and authorize planning/implementation kickoff
+- State: in-progress
+- Current phase: Phase 1 — Shared contracts, venue profile, and deterministic submission-readiness gates
+- Next step: Implement shared scientific review contracts and deterministic lifecycle/release-readiness validators
 - Blocker: none
 
 ## Done when

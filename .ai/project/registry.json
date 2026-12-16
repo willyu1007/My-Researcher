@@ -1277,7 +1277,7 @@
     {
       "id": "T-161",
       "slug": "scientific-review-and-submission-readiness-hardening",
-      "status": "planned",
+      "status": "in-progress",
       "updated": "2026-12-16",
       "dev_docs_path": "dev-docs/active/scientific-review-and-submission-readiness-hardening",
       "feature_id": "F-001"
