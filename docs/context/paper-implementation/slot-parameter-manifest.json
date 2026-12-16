@@ -1982,7 +1982,7 @@
               "output_format": "json_schema"
             },
             "provider_overrides": {
-              "max_output_tokens": 8192,
+              "max_output_tokens": 24576,
               "service_tier": "default"
             },
             "capability_degrade_policy": {

@@ -25,14 +25,16 @@ test('ResultAnalysis default sends its configured native output cap through the 
   });
   const option = resolved.selected_model_option;
   assert.ok(option);
-  assert.deepEqual(option.provider_overrides, { max_output_tokens: 8192, service_tier: 'default' });
+  const expectedOverrides = { max_output_tokens: 24_576, service_tier: 'default' };
+  assert.deepEqual(option.provider_overrides, expectedOverrides);
   let sends = 0; let fences = 0;
   const gateway = new BackendLlmGateway({ settingsService: createSettingsService(),
     fetchImpl: async (_input, init) => {
       sends += 1;
       assert.equal(fences, 1);
-      assert.equal(JSON.parse(String(init?.body)).max_output_tokens, 8192);
-      assert.equal(JSON.parse(String(init?.body)).service_tier, 'default');
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.max_output_tokens, expectedOverrides.max_output_tokens);
+      assert.equal(body.service_tier, expectedOverrides.service_tier);
       return new Response(JSON.stringify({ output_text: '{"ok":true}' }));
     },
   });
@@ -45,7 +47,7 @@ test('ResultAnalysis default sends its configured native output cap through the 
     normalizedParams: option.normalized_params, providerOverrides: option.provider_overrides,
     singleRequest: { async beforeDispatch(snapshot) {
       fences += 1;
-      assert.equal(snapshot.body.max_output_tokens, 8192);
+      assert.equal(snapshot.body.max_output_tokens, expectedOverrides.max_output_tokens);
     } },
   });
   assert.equal(sends, 1);
