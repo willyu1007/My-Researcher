@@ -453,14 +453,20 @@ execution once prior state is resolved. External answers and caller-supplied cla
   `ready_for_writing`. If the dossier requires confirmation for negative, failed, or inconclusive
   results, supply an active Human confirmation with scope `negative_result_confirmation` targeting
   that dossier. Topic-selection evidence checkpoints can require satisfied prior-art search intents
-  spanning two research communities.
+  spanning two research communities. Experiment-plan and claim reviews also enforce empirical-design
+  hygiene: instruction-intent congruence on modified-query benchmarks, full-pool evaluation without
+  negative-grade truncation that artificially lowers over-fetching depth, unsplit direct baselines
+  on the same representation family with dev-only competence gates (never directional outcome
+  shopping across held-out sets), and motivated primal/analytic context for computer-assisted exact
+  certificates rather than subjective "AI-style proof" labels.
 - **Submission Readiness** in `paper-project` binds release approval to the reviewed PDF SHA-256
   in `submission_readiness` and uses `venue_profile` to check page count, appendix policy,
   anonymity, central proof status, and dataset redistribution rights. Include the
   current PDF SHA-256 when checking a previously reviewed manuscript. Approval with a mismatched
-  hash, an unmet venue rule, or an open blocking scientific finding returns the blocking reasons.
-  A passing artifact-bound approval reports `verified`. A legacy review without artifact evidence
-  reports `unverified`.
+  hash, an unmet venue rule, or an open blocking scientific finding returns `422`
+  `INVALID_SUBMISSION_READINESS` with the blocking reasons and clears any previously issued
+  `artifact_bundle.review_url`. A passing artifact-bound approval reports `verified`. A legacy
+  review without artifact evidence reports `unverified`.
 
 ## Reproducible CLI workflow verification
 
