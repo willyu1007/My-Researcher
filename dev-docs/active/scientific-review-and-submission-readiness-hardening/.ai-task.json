@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "task_id": "T-161",
+  "slug": "scientific-review-and-submission-readiness-hardening",
+  "keywords": [
+    "baseline-adequacy",
+    "follows:T-150",
+    "p1-review",
+    "paper-implementation",
+    "paper-project",
+    "prior-art-coverage",
+    "proof-self-containedness",
+    "proxy-validity",
+    "scientific-review",
+    "submission-readiness",
+    "topic-selection",
+    "venue-alignment"
+  ]
+}

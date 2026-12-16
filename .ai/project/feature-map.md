@@ -184,6 +184,7 @@
 | T-147 topic-selection-research-checkpoint-control-plane | archived | dev-docs/archive/topic-selection-research-checkpoint-control-plane |
 | T-148 topic-selection-real-flow-findings | done | dev-docs/active/topic-selection-real-flow-findings |
 | T-150 topic-selection-evidence-convergence-core | done | dev-docs/active/topic-selection-evidence-convergence-core |
+| T-161 scientific-review-and-submission-readiness-hardening | planned | dev-docs/active/scientific-review-and-submission-readiness-hardening |
 
 ### F-002 Desktop Frontend Foundation
 
