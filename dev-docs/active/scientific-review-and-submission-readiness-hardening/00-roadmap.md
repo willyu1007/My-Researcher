@@ -23,8 +23,8 @@
 | Decision question | Options / tradeoffs | Current direction | Status | Owner / required confirmation | Closure evidence | Consequences |
 |---|---|---|---|---|---|---|
 | Project hub placement | Map task to `F-001 Research Lifecycle Governance Core` vs. create a separate review Feature | Map to `F-001 Research Lifecycle Governance Core`, which owns Stage DAG + Value Gate governance, P1 dossier readiness, and release review gates | decided | User confirmed on task opening (`2026-12-16`) | `ctl-project-governance.mjs map` + `lint` (`beef4a0d`) | Keeps lifecycle review governance unified under `M-001` / `F-001` |
-| Persistence strategy for scientific findings and submission readiness | Extend existing versioned JSON contracts on checkpoints, P1 reviews, dossiers, and release-review payloads vs. add new Prisma tables | Reuse existing versioned contract payloads first; introduce schema migration only if relational querying across findings is required | decided | User-aligned four-point review design | Passing contract/unit/integration tests without redundant tables | Minimizes migration risk while preserving full auditability |
-| Frozen acceptance suite | Open-ended review tweaking vs. frozen `R1`–`R8` fixture checks | Freeze `R1`–`R8` fixtures (proxy narrowing, metadata control allowance, over-fetching baseline obligation, pure-theory exemption, external-only proof block, motivated certificate allowance, cross-community search obligation, PDF hash/page-limit invalidation) | decided | User-approved alignment | Automated unit/integration tests covering `R1`–`R8` | Prevents review scope creep and enforces deterministic pass/fail criteria |
+| Persistence strategy for scientific findings and submission readiness | Extend existing versioned JSON contracts on checkpoints, P1 reviews, dossiers, and release-review payloads vs. add new Prisma tables | Reuse existing versioned contract payloads first; introduce schema migration only if relational querying across findings is required | decided | User-aligned four-point review design | Shared & backend tests passing on `b6712236` without new Prisma tables | Minimizes migration risk while preserving full auditability |
+| Frozen acceptance suite | Open-ended review tweaking vs. frozen `R1`–`R8` fixture checks | Freeze `R1`–`R8` fixtures (proxy narrowing, metadata control allowance, over-fetching baseline obligation, pure-theory exemption, external-only proof block, motivated certificate allowance, cross-community search obligation, PDF hash/page-limit invalidation) | decided | User-approved alignment | `scientific-review-paper1-retrospective.unit.test.ts` (`R1`–`R8` + P1 checks) passing on `b6712236` | Prevents review scope creep and enforces deterministic pass/fail criteria |
 
 ### Assumptions
 
@@ -53,7 +53,7 @@
 - Verification: `V-CONTRACTS`, `V-GATES`.
 - Recovery: Revert new contract fields or gate checks behind versioned schema tags if existing replay fixtures regress.
 
-### Phase 2 — LLM review prompt upgrades and contract-version synchronization (provisional)
+### Phase 2 — LLM review prompt upgrades and contract-version synchronization
 - Outcome: Shipped prompts in `.ai/llm/topic-selection/**` and `.ai/llm/paper-implementation/**` elicit concrete findings across the five scientific review obligations with synchronized prompt-contract versions.
 - Approach: Update critic, value-assessment, experiment-critique, and P1 claim/dossier prompts (plus conditional proof-exposition audit guidance) and synchronize `config.json` and `slot-parameter-manifest.json`.
 - Planned changes:
@@ -65,7 +65,7 @@
 - Verification: `V-LLM-CONFIG`, `V-FIXTURES-R1-R8`.
 - Recovery: Restore prior prompt version IDs and manifests as one atomic revert if runtime schema validation fails.
 
-### Phase 3 — End-to-end Paper 1 pilot replay and documentation convergence (provisional)
+### Phase 3 — End-to-end Paper 1 pilot replay and documentation convergence
 - Outcome: Paper 1's retrospective review scenarios (`R1`–`R8`) pass end-to-end through the hardened review pipeline and maintained process docs reflect the two-level (scientific vs. submission) readiness boundary.
 - Approach: Run the full `R1`–`R8` fixture suite and reconcile `docs/context/process/**` and task records.
 - Planned changes:

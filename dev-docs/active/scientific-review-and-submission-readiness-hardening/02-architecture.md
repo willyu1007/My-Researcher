@@ -13,9 +13,13 @@
   - **Submission readiness (`paper-project`)**: binds release approval to the exact reviewed PDF SHA-256, versioned `VenueProfile`, non-reference page count, post-limit appendix check, proof-completeness status for central theorems, anonymous link verification, and dataset licensing manifest. Any change to the PDF hash or external venue-rule violation invalidates submission readiness.
 
 ## Interfaces and contracts
-- **`ScientificReviewFinding` dimensions**:
-  - `proxy_validity`: classifies operationalization (`direct_measurement | validated_proxy | controlled_surrogate | negative_control | unsupported_proxy`) and bounds permitted claim scope.
-  - `baseline_adequacy`: records disposition (`included | falsified_regime | not_applicable_with_reason | open`) for the lowest-cost credible engineering alternative.
+- **Shared module (`packages/shared/src/research-lifecycle/scientific-review-obligations-contracts.ts`)**:
+  - `proxy_validity`: classifies operationalization (`direct_measurement | validated_proxy | controlled_surrogate | negative_control | unsupported_proxy`) and bounds permitted claim scope (`ClaimCandidateScientificReviewSchema`).
+  - `baseline_adequacy`: records disposition (`included | falsified_regime | not_applicable_with_reason | open`) for the lowest-cost credible engineering alternative on claim candidates and dossiers.
   - `venue_alignment`: binds `VenueProfile` (`venue`, `year`, `track`, `contribution_style`, `max_nonreference_pages`, `appendix_after_limit_allowed`, `anonymous_submission`, `open_license_required`).
-  - `proof_self_containedness`: conditionally triggered for theorem-backed central claims; checks in-paper proof completeness within `max_nonreference_pages` and derivation motivation for computer-assisted certificates.
-  - `prior_art_coverage`: requires formulation-level search queries spanning adjacent communities (e.g., IR, DB, LTR, TCS) before freezing topic-selection evidence packets.
+  - `proof_self_containedness`: conditionally triggered for theorem-backed central claims; checks in-paper proof completeness within `max_nonreference_pages` and derivation motivation for computer-assisted certificates (exempting claims disposed into `rejected_claim_refs`).
+  - `prior_art_coverage`: requires formulation-level search queries spanning adjacent communities (`evaluateCrossCommunityPriorArtCoverage` in `topic-selection-research-checkpoint-service.ts`) before advancing evidence checkpoints when `require_cross_community_formulation_search` is active.
+  - `SubmissionReadiness` & `evaluateSubmissionReadiness`: validates reviewed vs. current PDF SHA-256 parity, non-reference page cap, post-limit appendix policy, central proof self-containedness, anonymous artifact URL requirements, and dataset redistribution licenses (`dataset_licenses` or explicit `dataset_free_submission`).
+- **Runtime & persistence notes**:
+  - `paper-implementation-result-claim-dossier-service.ts` fails closed when `boundary_gate_result_id` or `readiness_gate_result_id` does not resolve to an admitted P1 gate receipt bound to the target trace manifest, or when negative primary comparison closures lack an active dossier-bound `dossier_negative_result_scope` human confirmation.
+  - `research-lifecycle-service.ts` (`reviewReleaseGate`) clears `artifact_bundle.review_url` whenever a subsequent release review is rejected or invalidated (`422` `INVALID_SUBMISSION_READINESS`). `ReleaseReviewRecord` history is retained in `ResearchLifecycleRepository` memory without adding a Prisma table migration.
