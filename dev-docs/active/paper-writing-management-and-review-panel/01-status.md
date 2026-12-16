@@ -5,8 +5,8 @@ Build a formal CS top-conference English LaTeX paper writing management and cros
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 4 upstream validation — Paper 2 (P516) Cycle 1 (`a5e6bd69`) remains deferred (Option A); `readout-v2` L4 `7B` run (`62cb0c48`), Group A/B prior-art originality audits (`gpt-6.3-astra` & `gemini-4-carbon-high`), and `MuSiQue 28` + `TempReason 118` real-list exact rational clean-cover & obstruction certification (`6d78d860`, 14/14 tests) are complete; self-contained browser A100 `14B` notebook staged (`colab-cli 0.8.1` `/tun/m/assign` still 503). Phases 1–3B closed; writing handoff and both Phase 4 checks remain open.
-- Next step: Optionally run the staged self-contained A100 browser notebook (`p2_readout_v2_qwen14b_a100.ipynb`) for predeclared `Qwen/Qwen2.5-14B-Instruct` BF16 replication, and align with the researcher on Paper 2's consolidated theorem + empirical positioning before any formal intervention or writing kickoff (keeping Cycle 1 `a5e6bd69` deferred).
+- Current phase: Phase 4 upstream validation. P516 Cycle 1 remains deferred. The 7B reader passed the consistency check but missed the readout target. Offline scoring and certificate replay are verified. Both Phase 4 checks remain open.
+- Next step: Recheck the scoped scientific state and review the original measurement limits with the researcher. Agree on the scope of the theory and finite-sample results before any formal intervention or writing. The optional 14B replication has no recorded result.
 - Blocker: none
 
 ## Done when
