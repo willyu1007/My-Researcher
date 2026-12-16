@@ -8,7 +8,6 @@ import hashlib
 import json
 import re
 import unicodedata
-from collections import Counter
 from typing import Iterable, Sequence
 
 # Reuse safety pattern aligned with supply-v1 reading.SAFETY plus prompt-injection guards.

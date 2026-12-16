@@ -1,7 +1,7 @@
 """Full local CPU evaluation & logprob diagnostic driver for readout-v2 Colab runs.
 
 Decodes embedded logprobs_npz_b64, verifies SHA-256 integrity, computes fixed-denominator
-failure decompositions, 24/23-base clustered paired diffs, Gate P1 canonical-greedy invariance,
+failure decompositions, clustered paired differences, Gate P1 canonical-greedy invariance,
 greedy vs sequence-MAP (+EOS) comparisons, and root null-vs-pair mass diagnostics.
 """
 from __future__ import annotations
@@ -15,8 +15,6 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-
 from common import sha256_bytes
 from scorer import score_map_eos_diagnostics, score_run
 
@@ -29,6 +27,8 @@ def analyze_root_mass_from_npz(
     expected_sha = result.get("logprobs_npz_sha256")
     if not b64:
         return {"available": False}
+    import numpy as np
+
     raw_bytes = base64.b64decode(b64)
     actual_sha = sha256_bytes(raw_bytes)
     if expected_sha and actual_sha != expected_sha:
@@ -103,7 +103,7 @@ def main() -> None:
         "gates": {
             "served_rate": round(served_rate, 6),
             "gate_served_995": served_rate >= 0.995,
-            "gate_P1_invariance_100": inv["mismatch_count"] == 0,
+            "gate_P1_invariance_100": inv["eligible_canonical_free2"] > 0 and inv["mismatch_count"] == 0,
         },
         "scores": score_rep,
         "map_eos_vs_greedy": map_diag,
@@ -123,7 +123,7 @@ def main() -> None:
             f"| val_ok={v['value_ok_rate']*100:5.1f}% | abstain={v['abstain_rate']*100:5.1f}%"
         )
         print(f"      outcomes={v['outcomes']}")
-    print("\n=== CLUSTERED PAIRED DIFFERENCES (24/23 BASE UNITS) ===")
+    print("\n=== CLUSTERED PAIRED DIFFERENCES BY BASE UNIT ===")
     for k, d in score_rep["clustered_paired_diffs"].items():
         print(f"  {k:55s} mean={d['mean']*100:+6.2f}pp  95%CI=[{d['ci95_low']*100:+6.2f}, {d['ci95_high']*100:+6.2f}]pp (n={d['n_clusters']})")
     print("\n=== GREEDY vs 37-LEAF SEQUENCE MAP (+EOS) ===")

@@ -6,7 +6,7 @@ Strictly standard-library only. Handles:
   - Arm 3 (constrained_2_ref): ["rX","rY"] or null + full 37-leaf logprob diagnostics
   - Dedicated missing_link scorer (never routed through handset.py)
   - Canonical-greedy invariance audit (Arm 2 vs Arm 3)
-  - 24-base-unit clustered paired differences and failure decomposition.
+  - Base-unit clustered paired differences and failure decomposition.
 """
 from __future__ import annotations
 
@@ -101,7 +101,9 @@ def score_single_call(meta: dict[str, Any], pred: dict[str, Any] | None) -> dict
 
     if arm == "constrained_2_ref":
         choice = pred.get("choice")
-        if choice is None:
+        if "choice" not in pred:
+            pstatus, parsed = "missing", None
+        elif choice is None:
             pstatus, parsed = "ok_null", None
         elif isinstance(choice, list) and len(choice) == 2 and all(isinstance(x, str) for x in choice):
             pstatus, parsed = "ok_list", choice
@@ -233,16 +235,17 @@ def check_canonical_greedy_invariance(
                 and raw_f == json.dumps(parsed_f, separators=(",", ":"))
             )
         )
-        if canonical_f and not pred_c.get("technical_failure"):
+        if (canonical_f and "choice" in pred_c
+                and not pred_f.get("technical_failure") and not pred_c.get("technical_failure")):
             eligible += 1
-            if parsed_f == pred_c.get("choice"):
+            if parsed_f == pred_c["choice"]:
                 matched += 1
             else:
                 mismatches.append(
                     {
                         "view_id": vid,
                         "free_raw": raw_f,
-                        "constrained_choice": pred_c.get("choice"),
+                        "constrained_choice": pred_c["choice"],
                     }
                 )
         # Classify rescue transitions (Arm 2 -> Arm 3)
@@ -253,7 +256,7 @@ def check_canonical_greedy_invariance(
     return {
         "eligible_canonical_free2": eligible,
         "exact_invariance_matches": matched,
-        "invariance_rate": (matched / eligible) if eligible else 1.0,
+        "invariance_rate": (matched / eligible) if eligible else None,
         "mismatches": mismatches[:25],
         "mismatch_count": len(mismatches),
         "transition_counts": dict(sorted(rescue_breakdown.items())),
@@ -281,31 +284,60 @@ def _paired_mean_ci95(diffs: list[float]) -> dict[str, float]:
     }
 
 
+def _index_calls(
+    manifest_rows: list[dict[str, Any]],
+    pred_rows: list[dict[str, Any]],
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Keep every planned call. Reject ambiguous joins before aggregating results."""
+    manifest = {}
+    slots = set()
+    for row in manifest_rows:
+        cid = row["call_id"]
+        slot = (row["view_id"], row["arm"])
+        if cid in manifest or slot in slots:
+            raise ValueError("Duplicate manifest call_id or (view_id, arm)")
+        manifest[cid] = row
+        slots.add(slot)
+
+    predictions = {}
+    for row in pred_rows:
+        cid = row["call_id"]
+        if cid in predictions or cid not in manifest:
+            raise ValueError("Duplicate or unplanned prediction call_id")
+        if "arm" in row and row["arm"] != manifest[cid]["arm"]:
+            raise ValueError("Prediction arm disagrees with the manifest")
+        predictions[cid] = row
+    return manifest, predictions
+
+
 def score_map_eos_diagnostics(
     manifest_rows: list[dict[str, Any]],
     pred_rows: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Compare constrained greedy vs full-37-leaf sequence MAP (+EOS) on all constrained_2_ref calls."""
-    man_by_id = {r["call_id"]: r for r in manifest_rows if r["arm"] == "constrained_2_ref"}
-    pred_by_id = {r["call_id"]: r for r in pred_rows if r.get("arm") == "constrained_2_ref"}
+    """Compare greedy and sequence MAP (+EOS) where both choices were recorded."""
+    man_by_id, pred_by_id = _index_calls(manifest_rows, pred_rows)
 
     by_group: dict[str, list[dict[str, Any]]] = defaultdict(list)
     agree_total = 0
     total = 0
     for cid, meta in man_by_id.items():
+        if meta["arm"] != "constrained_2_ref":
+            continue
         pred = pred_by_id.get(cid)
         if pred is None or pred.get("technical_failure"):
+            continue
+        if "choice" not in pred or "map_eos_choice" not in pred:
             continue
         total += 1
         sc_greedy = score_single_call(meta, pred)
         map_pred = {
             "call_id": cid,
             "arm": "constrained_2_ref",
-            "choice": pred.get("map_eos_choice"),
+            "choice": pred["map_eos_choice"],
             "technical_failure": False,
         }
         sc_map = score_single_call(meta, map_pred)
-        same = pred.get("choice") == pred.get("map_eos_choice")
+        same = pred["choice"] == pred["map_eos_choice"]
         agree_total += int(same)
         key = f"{meta['source']}:{meta['view_kind']}"
         by_group[key].append({"greedy_exact": sc_greedy["exact"], "map_exact": sc_map["exact"], "same": int(same)})
@@ -327,15 +359,14 @@ def score_map_eos_diagnostics(
         }
     return {
         "total_constrained_scored": total,
-        "overall_greedy_map_agree_rate": round(agree_total / total, 6) if total else 0.0,
+        "overall_greedy_map_agree_rate": round(agree_total / total, 6) if total else None,
         "by_group": grp_out,
     }
 
 
 def score_run(manifest_rows: list[dict[str, Any]], pred_rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """Compute complete fixed-denominator summary, clustered 24-base diffs, and invariance check."""
-    manifest_by_id = {r["call_id"]: r for r in manifest_rows}
-    preds_by_id = {r["call_id"]: r for r in pred_rows}
+    """Compute the fixed-denominator summary, clustered differences and invariance check."""
+    manifest_by_id, preds_by_id = _index_calls(manifest_rows, pred_rows)
 
     by_group: dict[tuple[str, str, str], list[tuple[dict[str, Any], dict[str, Any]]]] = defaultdict(list)
     for cid, meta in manifest_by_id.items():
@@ -344,7 +375,6 @@ def score_run(manifest_rows: list[dict[str, Any]], pred_rows: list[dict[str, Any
 
     summary: dict[str, Any] = {}
     base_rates: dict[tuple[str, str, str], dict[str, float]] = defaultdict(dict)
-    base_all_worlds: dict[tuple[str, str, str], dict[str, int]] = defaultdict(dict)
 
     for (source, view_kind, arm), pairs in sorted(by_group.items()):
         n = len(pairs)
@@ -355,7 +385,7 @@ def score_run(manifest_rows: list[dict[str, Any]], pred_rows: list[dict[str, Any
         abstain_sum = sum(sc["abstain"] for _, sc in pairs)
         tech_sum = sum(sc["tech_fail"] for _, sc in pairs)
 
-        # Group by base_id (24 clusters) and by matched family (all worlds right for same intent/base)
+        # A base can have several intent families. Each family groups matched worlds.
         by_base: dict[str, list[dict[str, Any]]] = defaultdict(list)
         by_family: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for meta, sc in pairs:
@@ -364,7 +394,6 @@ def score_run(manifest_rows: list[dict[str, Any]], pred_rows: list[dict[str, Any
 
         for bid, scs in by_base.items():
             base_rates[(source, view_kind, arm)][bid] = sum(x["exact"] for x in scs) / len(scs)
-            base_all_worlds[(source, view_kind, arm)][bid] = int(all(x["exact"] == 1 for x in scs))
 
         all_world_families = sum(1 for scs in by_family.values() if all(x["exact"] == 1 for x in scs))
         summary[f"{source}:{view_kind}:{arm}"] = {
@@ -384,7 +413,7 @@ def score_run(manifest_rows: list[dict[str, Any]], pred_rows: list[dict[str, Any
             "all_worlds_exact_rate": round(all_world_families / len(by_family), 6) if by_family else 0.0,
         }
 
-    # Clustered 24-base paired differences across arms
+    # Paired differences over the base units represented in both arms.
     paired_diffs: dict[str, Any] = {}
     sources = sorted({m["source"] for m in manifest_rows})
     view_kinds = sorted({m["view_kind"] for m in manifest_rows})
@@ -407,7 +436,7 @@ def score_run(manifest_rows: list[dict[str, Any]], pred_rows: list[dict[str, Any
     return {
         "schema_version": "ReadoutV2ScoreReport@v1",
         "total_calls_planned": len(manifest_rows),
-        "total_calls_returned": len(set(manifest_by_id) & set(preds_by_id)),
+        "total_calls_returned": len(preds_by_id),
         "groups": summary,
         "clustered_paired_diffs": paired_diffs,
         "canonical_greedy_invariance": check_canonical_greedy_invariance(manifest_by_id, preds_by_id),

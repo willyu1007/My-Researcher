@@ -1,0 +1,6 @@
+# Local inputs, paired request bundles and reader returns
+/private/
+private_manifest.jsonl
+colab_requests.jsonl
+build_summary.json
+readout_v2_result.json

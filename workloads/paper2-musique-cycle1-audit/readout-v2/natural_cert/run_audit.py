@@ -1,4 +1,4 @@
-"""CLI runner for the local-CPU, zero-leakage, exact-rational Natural Certificate Audit.
+"""Offline exact-rational certificate audit with separate scoring and evaluation inputs.
 
 Usage:
     python -m natural_cert.run_audit --supply-root <path-to-supply-pilot> --out <output.json>
@@ -12,34 +12,22 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-# Support both `python -m natural_cert.run_audit` and direct script execution
+# Direct execution needs the same package root as the module entry point.
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    from natural_cert.cert_engine import (  # type: ignore[no-redef]
-        EPS_GRID,
-        LAM_GRID,
-        audit_musique_certificates,
-        audit_tempreason_certificates,
-    )
-    from natural_cert.clean_cover import (  # type: ignore[no-redef]
-        verify_musique_clean_cover_suite,
-        verify_tempreason_clean_cover_suite,
-    )
-    from natural_cert.loaders import load_musique_28, load_tempreason_118  # type: ignore[no-redef]
-    from natural_cert.scorers import SCORER_SPECIFICATION  # type: ignore[no-redef]
-else:
-    from .cert_engine import (
-        EPS_GRID,
-        LAM_GRID,
-        audit_musique_certificates,
-        audit_tempreason_certificates,
-    )
-    from .clean_cover import (
-        verify_musique_clean_cover_suite,
-        verify_tempreason_clean_cover_suite,
-    )
-    from .loaders import load_musique_28, load_tempreason_118
-    from .scorers import SCORER_SPECIFICATION
+
+from natural_cert.cert_engine import (
+    EPS_GRID,
+    LAM_GRID,
+    audit_musique_certificates,
+    audit_tempreason_certificates,
+)
+from natural_cert.clean_cover import (
+    verify_musique_clean_cover_suite,
+    verify_tempreason_clean_cover_suite,
+)
+from natural_cert.loaders import load_musique_28, load_tempreason_118
+from natural_cert.scorers import SCORER_SPECIFICATION
 
 
 def build_natural_certificate_report(supply_root: Path) -> dict[str, Any]:
