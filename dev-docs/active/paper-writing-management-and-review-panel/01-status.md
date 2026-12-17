@@ -5,8 +5,8 @@ Build a formal CS top-conference English LaTeX paper writing management and cros
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 4 upstream validation. P516 Cycle 1 remains deferred. Paper 2 **Anchor A** was locked on 2026-12-17 (`anchor-a/protocol.md`), and **Stage 1** completed on Colab L4 (`92aa5585`, `1.14 CU`, 0 truncations, 0 OOM, `0.00/hr` verified): Gate **`S1-A_HEADROOM_REMAINS`** (`Qwen3-Reranker-4B` full `A21=0.6247`, `leak_g1@10=35.14%`, `<eligibility>` ablation delta `+0.0194 [-0.0017, +0.0417]`; `BGE-Reranker-v2-m3` `A21=0.4760`). Both Phase 4 checks remain open; TREC-CT 2022 remains sealed.
-- Next step: Confirm launch of Anchor-A Stage 2 (fixed-budget `r` decomposed clause-anchored verifier vs holistic LLM judge and reranker baselines on TREC-CT 2021 `dev`, keeping TREC-CT 2022 sealed), plus optional FollowIR Stage-3 transfer afterward. The optional 14B `readout-v2` replication has no recorded result.
+- Current phase: Phase 4 upstream validation. P516 Cycle 1 remains deferred. Paper 2 **Anchor A** Stage 1 (`92aa5585`, `1.14 CU`, Gate `S1-A`) and **Stage 2** (`664c696d`, `Qwen/Qwen3-4B` shared-KV `D3/D2/H3/H2` on `2,109` pairs / `40,898` clauses, `2.16 CU`, `0` truncations, `0` OOM, `0.00/hr` verified) are complete on `TREC-CT 2021 dev`. `D3_conj` beat `Qwen3-Reranker-4B` by `+12.12 pp` on `qwen3_top20` `A21` (`0.5590→0.6802`), with deterministic `EXC` sign flip contributing `+11.03 pp`; `D3` alone is topic-blind (`g12_vs_g0=0.4995` union), while exploratory dual-track `0.5*z(H2)+0.5*z(D3_renorm_2way)` combines topic and clause eligibility (`A21=0.7062` `q20`, `0.7255` `union`). Both Phase 4 checks remain open; `TREC-CT 2022` remains sealed.
+- Next step: Confirm with the researcher whether to run Stage 2b (e.g., `Qwen3-8B` / nested-OR & brief-CoT refinement or `COND` gate on `2021 dev`), proceed to Stage 3 (`FollowIR` pure-narrowing transfer), or freeze the Stage-2 dual-track protocol for single-shot Stage 4 confirmation on sealed `TREC-CT 2022` (`50` topics).
 - Blocker: none
 
 ## Done when
