@@ -18,13 +18,13 @@ next step here.
 <!-- AUTO-GENERATED:START dashboard -->
 ## Summary
 
-- Tasks: 161 (planned: 1, in-progress: 3, blocked: 1, done: 8, archived: 148)
+- Tasks: 161 (planned: 1, in-progress: 2, blocked: 1, done: 9, archived: 148)
 
 ## Recently registered or status-changed tasks
 
 | Task | Status | Feature | Dev Docs |
 | --- | --- | --- | --- |
-| T-162 paper1-v11-prefix-survival-multi-domain-redesign | in-progress | F-000 | dev-docs/active/paper1-v11-prefix-survival-multi-domain-redesign |
+| T-162 paper1-v11-prefix-survival-multi-domain-redesign | done | F-000 | dev-docs/active/paper1-v11-prefix-survival-multi-domain-redesign |
 | T-160 paper-writing-management-and-review-panel | in-progress | F-004 | dev-docs/active/paper-writing-management-and-review-panel |
 | T-159 paper-implementation-real-flow-findings | done | F-001 | dev-docs/active/paper-implementation-real-flow-findings |
 | T-158 paper-workspace-agent-uiux-redesign | done | F-002 | dev-docs/active/paper-workspace-agent-uiux-redesign |

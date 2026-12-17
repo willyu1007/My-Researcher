@@ -43,7 +43,7 @@
 | Assumption | Risk if wrong | Validation |
 |---|---|---|
 | Zero-shot `Qwen/Qwen3-Embedding-4B@5cf2132abc99` passes `WG1 ∧ WG2 ∧ WG3` on `WANDS-dev` | Hard-negative `Partial` products or saturated `rating_count` could trigger `Stage-0` stop | Confirmed in Phase 2 (`WG1`: `n_dev = 119 >= 100`, `WG2`: `AUROC_all = 0.8506 >= 0.70` and `AUROC_part = 0.7902 >= 0.60`, `WG3`: `Primary R@30 = 0.5933 <= 0.85` -> `stage0_passed = true`) |
-| Compact 5-metric main `table*` (`R@20/30/50, C@30, Mean L`) + self-contained proofs fit in `<= 8.90` pages on TeX Live 2024 | Page-10 body spillover under `pdfTeX 1.40.26` | Verified by an early Phase 3A TeX Live 2024 skeleton compile check before full prose drafting |
+| Compact 5-metric main `table*` (`R@20/30/50, C@30, Mean L`) + self-contained proofs fit in `<= 8.90` pages on TeX Live 2024 | Page-10 body spillover under `pdfTeX 1.40.26` | Confirmed in Phase 3 (`manuscript/paper1_sigir.pdf` `22ba4c20...` compiles in `~8.80` body pages on Pages 1–9 + Pages 10–11 References `[1]–[52]`, `0` warnings, `0` Overfull boxes) |
 
 ## Task relationships
 
@@ -90,7 +90,7 @@
 - Affected boundaries / entry points: `~/Desktop/phd-compositional-evidence/paper1/{archive,manuscript,anonymous-supplement,evidence-v11,*-v11.zip}`, `~/Desktop/paper1-进度与后续规划-20261216.md`, `~/Desktop/html-communication/paper1-submission/index.html`.
 - Dependencies: Phase 2 closed.
 - Exit criteria: `D4`–`D6` hold; `verify_local.py`, `check_source.sh`, clean-`/tmp` `replay.py`, and `V10.1` `16/16 + 153/153` restoration check all exit `0`; both subagents issue `FINAL VERIFICATION: PASS`.
-- Verification: `v11-phase3-manuscript-and-proofs`, `v11-phase3-cleanroom-repro-and-blind-hygiene`, `v11-phase3-dual-agent-final-audit`.
+- Verification: `v11-phase3-manuscript-and-proofs` (passed), `v11-phase3-cleanroom-repro-and-blind-hygiene` (passed), `v11-phase3-dual-agent-final-audit` (passed: unanimous Round-3 `FINAL VERIFICATION: PASS` from `gpt-6.3-astra` `xhigh` and `Gemini 4 Neon` Extra High `#43` on identical locked SHA-256 digests, 2026-12-17). **Phase 3 closed**.
 - Recovery: `archive/paper1-before-v11-20261217.zip` restores `V10.1` `manuscript/` and `anonymous-supplement/` byte-for-byte; `V10` and `V10.1` zips/evidence directories remain untouched.
 
 ## Kickoff gate
