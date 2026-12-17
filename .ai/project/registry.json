@@ -1336,6 +1336,14 @@
       "updated": "2026-12-11",
       "dev_docs_path": "dev-docs/active/paper-writing-management-and-review-panel",
       "feature_id": "F-004"
+    },
+    {
+      "id": "T-162",
+      "slug": "paper1-v11-prefix-survival-multi-domain-redesign",
+      "status": "in-progress",
+      "updated": "2026-12-17",
+      "dev_docs_path": "dev-docs/active/paper1-v11-prefix-survival-multi-domain-redesign",
+      "feature_id": "F-000"
     }
   ]
 }
