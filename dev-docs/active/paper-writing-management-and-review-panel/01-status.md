@@ -5,8 +5,8 @@ Build a formal CS top-conference English LaTeX paper writing management and cros
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 4 upstream validation. P516 Cycle 1 remains deferred. The 7B reader passed the consistency check but missed the readout target. Offline scoring and certificate replay are verified. Both Phase 4 checks remain open.
-- Next step: Recheck the scoped scientific state and review the original measurement limits with the researcher. Agree on the scope of the theory and finite-sample results before any formal intervention or writing. The optional 14B replication has no recorded result.
+- Current phase: Phase 4 upstream validation. P516 Cycle 1 remains deferred. Paper 2 **Anchor A** (single-vector collapse to fixed-budget dynamic condition verification and grounded readout) was locked on 2026-12-17 (`anchor-a/protocol.md`). The 7B reader passed consistency checks but missed the readout target; offline scoring and certificate replay are verified. Both Phase 4 checks remain open.
+- Next step: Confirm launch of Anchor-A Stage 1 (TREC-CT 2021 `top-50` `3,700`-pair cross-encoder ladder on Colab L4: `Qwen/Qwen3-Reranker-4B` with/without eligibility ablation and `BAAI/bge-reranker-v2-m3`, keeping TREC-CT 2022 sealed), then design the Stage 2 fixed-budget decomposed verifier from the measured headroom. The optional 14B replication has no recorded result.
 - Blocker: none
 
 ## Done when
