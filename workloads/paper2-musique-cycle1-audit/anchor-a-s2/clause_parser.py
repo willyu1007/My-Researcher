@@ -25,6 +25,16 @@ _EXC_HEADER_RE = re.compile(
     r"^\s*(?:main\s+|key\s+|major\s+|general\s+|patient\s+)?exclusion\s+criteria\b[:\s-]*$",
     re.IGNORECASE,
 )
+_BOTH_IE_RE = re.compile(r"inclusion\s*(?:/|and|&)\s*exclusion", re.IGNORECASE)
+_FOOTNOTE_RE = re.compile(r"^\s*(?:note\s*:|notes\s*:|\*+|†|‡|§)\s+", re.IGNORECASE)
+_BOILERPLATE_RE = re.compile(
+    r"(?:other\s+protocol[- ](?:defined|related|specified)\s+inclusion|inclusion\s*/\s*exclusion\s+criteria\s+(?:may\s+)?appl(?:y|ied)|not\s+meeting\s+inclusion\s+criteria)",
+    re.IGNORECASE,
+)
+_BARE_SUBHEADER_RE = re.compile(
+    r"^(?:[A-Za-z][A-Za-z/-]*\s+){0,3}(?:criteria|characteristics|therapy|parameters|requirements|history|status|factors|assessments|conditions|measures|evaluations|definitions|exclusions|inclusions)[:\s：-]*$",
+    re.IGNORECASE,
+)
 _SUBHEADER_RE = re.compile(r"^\s*--[^-]+--\s*$")
 _ELIG_LABEL_RE = re.compile(r"^\s*(?:eligibility\s+criteria|protocol\s+entry\s+criteria)\s*:\s*$", re.IGNORECASE)
 _META_LINE_RE = re.compile(
@@ -74,7 +84,7 @@ def _normalize_ws(text: str) -> str:
 def _is_leadin_stem(text: str) -> bool:
     """Detect bare lead-in stems like 'Patients must meet the following criteria:'."""
     s = text.strip()
-    if not s.endswith(":"):
+    if not (s.endswith(":") or s.endswith("：")):
         return False
     low = s.lower()
     if len(s) <= 120 and any(
@@ -192,10 +202,70 @@ def check_demographic_violation(patient_demo: dict[str, Any], trial_meta: dict[s
     return {"violated": bool(reasons), "reasons": reasons}
 
 
-def parse_eligibility_clauses(elig_text: str, *, max_clauses: int = 80) -> list[ParsedClause]:
-    """Parse `elig_text` into atomic verbatim clauses with META/INC/EXC sections."""
+def _detect_qualified_section_header(stripped: str) -> str | None:
+    """Detect qualified Inclusion/Exclusion header lines (e.g. '[Inclusion Criteria for Randomization]',
+    '- INCLUSION CRITERIA: PATIENT', 'RCT Inclusion Criteria:', 'Exclusion criteria at screening:')."""
+    if len(stripped) > 95 or _BOTH_IE_RE.search(stripped):
+        return None
+    cleaned = _BULLET_RE.sub("", stripped).strip()
+    cleaned = cleaned.strip("[]()*_~ \t")
+    if len(cleaned) > 85 or not cleaned:
+        return None
+    low = cleaned.lower()
+    has_inc = "inclusion criteria" in low
+    has_exc = "exclusion criteria" in low
+    if has_inc == has_exc:
+        return None
+    if ":" in cleaned or "：" in cleaned:
+        sep = ":" if ":" in cleaned else "："
+        after = cleaned.split(sep, 1)[1].strip()
+        if len(after) > 40 or after.endswith("."):
+            return None
+        return "INC" if has_inc else "EXC"
+    if len(cleaned.split()) <= 9 and not cleaned.endswith("."):
+        return "INC" if has_inc else "EXC"
+    return None
+
+
+def extract_trial_conditions(content_text: str) -> str:
+    """Extract the Conditions line (or fallback Title) for an explicit TOPIC clause."""
+    for raw in (content_text or "").splitlines():
+        ln = raw.strip()
+        if ln.startswith("Conditions:"):
+            val = ln.split(":", 1)[1].strip()
+            if val:
+                return val
+    for raw in (content_text or "").splitlines():
+        ln = raw.strip()
+        if ln.startswith("Title:"):
+            return ln.split(":", 1)[1].strip()[:200]
+    return ""
+
+
+def parse_eligibility_clauses(
+    elig_text: str,
+    *,
+    max_clauses: int = 80,
+    v2_clean: bool = False,
+    topic_conditions: str | None = None,
+) -> list[ParsedClause]:
+    """Parse `elig_text` into atomic verbatim clauses with META/TOPIC/INC/EXC sections."""
     clauses: list[ParsedClause] = []
     cid = 0
+
+    if topic_conditions:
+        cond_clean = _normalize_ws(topic_conditions)[:220]
+        if cond_clean:
+            clauses.append(
+                ParsedClause(
+                    cid,
+                    "TOPIC",
+                    f"The patient's primary disease or presenting medical condition matches the trial's target condition(s): {cond_clean}.",
+                    None,
+                    None,
+                )
+            )
+            cid += 1
 
     meta = parse_trial_meta(elig_text)
     sex_low = meta["sex"].lower()
@@ -255,6 +325,12 @@ def parse_eligibility_clauses(elig_text: str, *, max_clauses: int = 80) -> list[
             _flush()
             section = "EXC"
             continue
+        if v2_clean:
+            qsec = _detect_qualified_section_header(stripped)
+            if qsec is not None:
+                _flush()
+                section = qsec
+                continue
 
         # Handle inline "Inclusion Criteria: ..." or "Exclusion Criteria: ..."
         m_inc_in = re.match(r"^(?:inclusion\s+criteria)\s*:\s*(.+)$", stripped, re.IGNORECASE)
@@ -295,6 +371,8 @@ def parse_eligibility_clauses(elig_text: str, *, max_clauses: int = 80) -> list[
     for b_sec, b_start, b_end, b_text, is_bullet in blocks:
         if len(b_text) < 4 or _is_leadin_stem(b_text):
             continue
+        if v2_clean and (_FOOTNOTE_RE.match(b_text) or _BOILERPLATE_RE.search(b_text) or _BARE_SUBHEADER_RE.match(b_text)):
+            continue
         if is_bullet or len(b_text) <= 260:
             clauses.append(ParsedClause(cid, b_sec, b_text, b_start, b_end))
             cid += 1
@@ -324,10 +402,10 @@ def parse_eligibility_clauses(elig_text: str, *, max_clauses: int = 80) -> list[
         if fallback:
             clauses.append(ParsedClause(cid, "INC", fallback[:500], 0, min(len(elig_text), 500)))
 
-    # Truncate symmetrically only if an extreme outlier exceeds max_clauses (keep all META first)
+    # Truncate symmetrically only if an extreme outlier exceeds max_clauses (keep all TOPIC/META first)
     if len(clauses) > max_clauses:
-        meta_c = [c for c in clauses if c.section == "META"]
-        rest = [c for c in clauses if c.section != "META"][: max_clauses - len(meta_c)]
+        meta_c = [c for c in clauses if c.section in ("TOPIC", "META")]
+        rest = [c for c in clauses if c.section not in ("TOPIC", "META")][: max_clauses - len(meta_c)]
         clauses = [
             ParsedClause(i, c.section, c.text, c.char_start, c.char_end)
             for i, c in enumerate(meta_c + rest)

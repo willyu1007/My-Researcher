@@ -57,6 +57,30 @@ class TestAnchorAS2(unittest.TestCase):
             raw_span = elig[c.char_start : c.char_end]
             self.assertIn(c.text.split()[0], raw_span)
 
+    def test_v2_parser_qualified_headers_and_noise_filter(self) -> None:
+        elig = (
+            "Sex: All | Minimum Age: N/A | Maximum Age: N/A | Healthy Volunteers: No\n"
+            "Eligibility Criteria:\n"
+            "- INCLUSION CRITERIA: PATIENT\n"
+            "- Clinical Criteria\n"
+            "- Confirmed diagnosis of BPH.\n"
+            "Exclusion Criteria:\n"
+            "- Prior prostate surgery.\n"
+            "[Inclusion Criteria for Randomization]\n"
+            "- IPSS >= 13 at baseline.\n"
+            "- Note: * randomization means enrollment.\n"
+            "- Other protocol-defined inclusion/exclusion criteria may apply.\n"
+        )
+        cls = clause_parser.parse_eligibility_clauses(elig, v2_clean=True, topic_conditions="Benign Prostatic Hyperplasia")
+        by_txt = {c.text: c.section for c in cls}
+        self.assertEqual(cls[0].section, "TOPIC")
+        self.assertEqual(by_txt.get("Confirmed diagnosis of BPH."), "INC")
+        self.assertEqual(by_txt.get("Prior prostate surgery."), "EXC")
+        self.assertEqual(by_txt.get("IPSS >= 13 at baseline."), "INC")
+        self.assertFalse(any("Clinical Criteria" in t for t in by_txt))
+        self.assertFalse(any("Note:" in t for t in by_txt))
+        self.assertFalse(any("protocol-defined" in t for t in by_txt))
+
     def test_demographic_extraction_and_violation(self) -> None:
         demo = clause_parser.extract_patient_demographics("45-year-old man presenting with chest pain")
         self.assertEqual(demo["age_yr"], 45.0)

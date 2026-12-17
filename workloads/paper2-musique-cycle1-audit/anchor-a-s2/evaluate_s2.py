@@ -117,6 +117,9 @@ def aggregate_decomposed_scores(
             f"{prefix}_asym_b050",
             f"{prefix}_asym_sym025",
             f"{prefix}_renorm_2way",
+            f"{prefix}_topic_diff",
+            f"{prefix}_topic_pA",
+            f"{prefix}_conj_incl_topic",
         ])
     for k in keys:
         out[k] = np.empty((n,), dtype=np.float64)
@@ -125,7 +128,7 @@ def aggregate_decomposed_scores(
 
     # Section x grade probability accumulator for clause-level diagnostic
     acc: dict[str, dict[str, list[float]]] = {}
-    for sec in ("META", "INC", "EXC"):
+    for sec in ("TOPIC", "META", "INC", "EXC"):
         acc[sec] = {str(g): [0.0, 0.0, 0.0, 0.0] for g in (0, 1, 2)}  # sum_pass, sum_fail, sum_unk, count
 
     for i, r in enumerate(rows):
@@ -138,37 +141,48 @@ def aggregate_decomposed_scores(
         _, p_fail_nf, _ = orient_clause_probs(probs, secs, flip_exc=False)
 
         sec_arr = np.array(secs)
+        m_topic = sec_arr == "TOPIC"
+        m_elig = ~m_topic  # exclude TOPIC from pure eligibility conj unless explicitly requested
         m_meta = sec_arr == "META"
         m_inc = sec_arr == "INC"
         m_exc = sec_arr == "EXC"
         m_text = m_inc | m_exc
+        elig_secs = [s for s in secs if s != "TOPIC"]
 
-        out[f"{prefix}_conj"][i] = log_conjunction(p_fail)
-        out[f"{prefix}_mean_log_surv"][i] = log_conjunction(p_fail, normalize=True)
-        out[f"{prefix}_min"][i] = -float(np.max(p_fail)) if len(p_fail) else 0.0
-        out[f"{prefix}_noflip"][i] = log_conjunction(p_fail_nf)
+        out[f"{prefix}_conj"][i] = log_conjunction(p_fail[m_elig])
+        out[f"{prefix}_mean_log_surv"][i] = log_conjunction(p_fail[m_elig], normalize=True)
+        out[f"{prefix}_min"][i] = -float(np.max(p_fail[m_elig])) if np.any(m_elig) else 0.0
+        out[f"{prefix}_noflip"][i] = log_conjunction(p_fail_nf[m_elig])
         out[f"{prefix}_meta_only"][i] = log_conjunction(p_fail[m_meta])
         out[f"{prefix}_text_only"][i] = log_conjunction(p_fail[m_text])
         out[f"{prefix}_inc_only"][i] = log_conjunction(p_fail[m_inc])
         out[f"{prefix}_exc_only"][i] = log_conjunction(p_fail[m_exc])
-        # Asymmetric net evidence: reward verified INC/META, penalize all FAIL
         m_req = m_meta | m_inc
-        out[f"{prefix}_pass_minus_fail"][i] = float(np.sum(p_pass[m_req]) - np.sum(p_fail))
+        out[f"{prefix}_pass_minus_fail"][i] = float(np.sum(p_pass[m_req]) - np.sum(p_fail[m_elig]))
 
         if is_3way:
             if cal_arr is not None:
                 c_probs = softmax_np(sub - cal_arr[None, :])
                 _, cp_fail, _ = orient_clause_probs(c_probs, secs, flip_exc=True)
-                out[f"{prefix}_conj_cal"][i] = log_conjunction(cp_fail)
+                out[f"{prefix}_conj_cal"][i] = log_conjunction(cp_fail[m_elig])
             else:
                 out[f"{prefix}_conj_cal"][i] = out[f"{prefix}_conj"][i]
-            out[f"{prefix}_asym_b015"][i] = log_conjunction(p_fail, p_unk, secs, beta_inc=0.15, beta_exc=0.0)
-            out[f"{prefix}_asym_b025"][i] = log_conjunction(p_fail, p_unk, secs, beta_inc=0.25, beta_exc=0.0)
-            out[f"{prefix}_asym_b050"][i] = log_conjunction(p_fail, p_unk, secs, beta_inc=0.50, beta_exc=0.0)
-            out[f"{prefix}_asym_sym025"][i] = log_conjunction(p_fail, p_unk, secs, beta_inc=0.25, beta_exc=0.25)
-            p2 = softmax_np(sub[:, :2])
-            _, p2_fail, _ = orient_clause_probs(p2, secs, flip_exc=True)
+            out[f"{prefix}_asym_b015"][i] = log_conjunction(p_fail[m_elig], p_unk[m_elig], elig_secs, beta_inc=0.15, beta_exc=0.0)
+            out[f"{prefix}_asym_b025"][i] = log_conjunction(p_fail[m_elig], p_unk[m_elig], elig_secs, beta_inc=0.25, beta_exc=0.0)
+            out[f"{prefix}_asym_b050"][i] = log_conjunction(p_fail[m_elig], p_unk[m_elig], elig_secs, beta_inc=0.50, beta_exc=0.0)
+            out[f"{prefix}_asym_sym025"][i] = log_conjunction(p_fail[m_elig], p_unk[m_elig], elig_secs, beta_inc=0.25, beta_exc=0.25)
+            p2 = softmax_np(sub[m_elig, :2])
+            _, p2_fail, _ = orient_clause_probs(p2, elig_secs, flip_exc=True)
             out[f"{prefix}_renorm_2way"][i] = log_conjunction(p2_fail)
+            if np.any(m_topic):
+                t_sub = sub[m_topic]
+                t_pr = probs[m_topic]
+                out[f"{prefix}_topic_diff"][i] = float(np.mean(t_sub[:, 0] - t_sub[:, 1]))
+                out[f"{prefix}_topic_pA"][i] = float(np.mean(t_pr[:, 0]))
+            else:
+                out[f"{prefix}_topic_diff"][i] = 0.0
+                out[f"{prefix}_topic_pA"][i] = 0.5
+            out[f"{prefix}_conj_incl_topic"][i] = log_conjunction(p_fail)
 
         g_str = str(r["grade"])
         for j, sec in enumerate(secs):
@@ -179,7 +193,7 @@ def aggregate_decomposed_scores(
                 acc[sec][g_str][3] += 1.0
 
     dist_summary: dict[str, Any] = {}
-    for sec in ("META", "INC", "EXC"):
+    for sec in ("TOPIC", "META", "INC", "EXC"):
         dist_summary[sec] = {}
         for g_str in ("0", "1", "2"):
             sp, sf, su, cnt = acc[sec][g_str]
@@ -426,18 +440,13 @@ def evaluate_stage2(
 
     clause_dists: dict[str, Any] = {}
     passes = set(res["passes"])
-    if "D3" in passes:
-        d3_scores, d3_dist = aggregate_decomposed_scores(
-            npz["D3_logits"], npz["D3_offsets"], rows, res["runs"]["D3"].get("calibration_logits_na"), "D3"
-        )
-        all_scores.update(d3_scores)
-        clause_dists["D3"] = d3_dist
-    if "D2" in passes:
-        d2_scores, d2_dist = aggregate_decomposed_scores(
-            npz["D2_logits"], npz["D2_offsets"], rows, res["runs"]["D2"].get("calibration_logits_na"), "D2"
-        )
-        all_scores.update(d2_scores)
-        clause_dists["D2"] = d2_dist
+    for dname in ("D3", "D3_V2", "D2"):
+        if dname in passes:
+            ds, dd = aggregate_decomposed_scores(
+                npz[f"{dname}_logits"], npz[f"{dname}_offsets"], rows, res["runs"][dname].get("calibration_logits_na"), dname
+            )
+            all_scores.update(ds)
+            clause_dists[dname] = dd
     if "H3" in passes:
         hl = npz["H3_logits"].astype(np.float64)
         hp = softmax_np(hl)

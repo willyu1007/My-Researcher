@@ -26,6 +26,7 @@ if str(PKG_DIR) not in sys.path:
 from clause_parser import (
     extract_patient_demographics,
     extract_trial_brief_header,
+    extract_trial_conditions,
     parse_eligibility_clauses,
     parse_trial_meta,
 )
@@ -88,6 +89,8 @@ def build_stage2_bundle(
     *,
     top_m: int = 20,
     max_clauses: int = 80,
+    v2_clean: bool = False,
+    include_topic_clause: bool = False,
     bundle_name: str = "p2-anchor-a-s2",
     verify_pins: bool = True,
 ) -> dict[str, Any]:
@@ -153,7 +156,8 @@ def build_stage2_bundle(
         raw_d = s1_blind["docs"][nid]
         c_txt = raw_d["content_text"]
         e_txt = raw_d["elig_text"]
-        parsed = parse_eligibility_clauses(e_txt, max_clauses=max_clauses)
+        topic_cond = extract_trial_conditions(c_txt) if include_topic_clause else None
+        parsed = parse_eligibility_clauses(e_txt, max_clauses=max_clauses, v2_clean=v2_clean, topic_conditions=topic_cond)
         if len(parsed) == max_clauses:
             capped_docs += 1
         # Verify verbatim span offsets are within bounds
@@ -268,6 +272,9 @@ def main() -> None:
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--top-m", type=int, default=20)
     parser.add_argument("--max-clauses", type=int, default=80)
+    parser.add_argument("--v2-clean", action="store_true")
+    parser.add_argument("--include-topic-clause", action="store_true")
+    parser.add_argument("--bundle-name", type=str, default="p2-anchor-a-s2")
     parser.add_argument("--skip-pins", action="store_true")
     args = parser.parse_args()
     summary = build_stage2_bundle(
@@ -277,6 +284,9 @@ def main() -> None:
         out_dir=args.out_dir.expanduser().resolve(),
         top_m=args.top_m,
         max_clauses=args.max_clauses,
+        v2_clean=args.v2_clean,
+        include_topic_clause=args.include_topic_clause,
+        bundle_name=args.bundle_name,
         verify_pins=not args.skip_pins,
     )
     print(json.dumps(summary, indent=2))

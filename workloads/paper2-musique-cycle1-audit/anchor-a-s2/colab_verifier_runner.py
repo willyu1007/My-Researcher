@@ -48,6 +48,30 @@ SYS_D3 = (
     "Output ONLY a single uppercase letter: A, B, or C."
 )
 
+SYS_D3_V2 = (
+    "You are a clinical trial eligibility verifier. Given a patient note, a brief trial "
+    "title/condition header, and ONE single criterion statement, determine strictly whether "
+    "the statement is TRUE for the patient, FALSE for the patient, or UNKNOWN (not mentioned / "
+    "insufficient information).\n"
+    "Rules:\n"
+    "- Answer A if the patient clearly satisfies or has the condition/attribute stated "
+    "(even for a disqualifying condition such as \"History of diabetes\": if the patient has "
+    "diabetes, answer A because the statement is TRUE of the patient).\n"
+    "- Answer B if the patient clearly does NOT satisfy or explicitly contradicts the statement "
+    "(e.g., wrong age or sex).\n"
+    "- Answer C if the patient note does not state enough information to tell (do not guess "
+    "unmentioned lab values, allergies, imaging, or consent).\n"
+    "- Negation & exceptions: For negated statements (\"No X\", \"Not Y\", \"Without Z\"), "
+    "answer A if the patient does NOT have X, B ONLY if the patient clearly HAS X, and C if unstated. "
+    "Respect explicit exceptions (\"except ...\", \"other than ...\", \"... are allowed\").\n"
+    "- Temporal tense: Strictly distinguish PRIOR/COMPLETED treatment (e.g., \"s/p\", \"history of\") "
+    "from CURRENT/CONCURRENT ongoing treatment.\n"
+    "- Target-disease guard: Do NOT count the trial's own primary target disease (shown in Trial Context) "
+    "as matching a generic catch-all phrase like \"serious/severe/uncontrolled medical illness\"; "
+    "only count a separate comorbid illness.\n"
+    "Output ONLY a single uppercase letter: A, B, or C."
+)
+
 SYS_D2 = (
     "You are a clinical trial eligibility verifier. Given a patient note, a brief trial "
     "title/condition header, and ONE single criterion statement, determine whether the "
@@ -605,6 +629,7 @@ def run_gpu_stage2(args: argparse.Namespace) -> None:
 
     pass_specs = {
         "D3": ("decomposed", SYS_D3, ("A", "B", "C")),
+        "D3_V2": ("decomposed", SYS_D3_V2, ("A", "B", "C")),
         "D2": ("decomposed", SYS_D2, ("A", "B")),
         "H3": ("holistic", SYS_H3, ("A", "B", "C")),
         "H2": ("holistic", SYS_H2, ("A", "B")),
