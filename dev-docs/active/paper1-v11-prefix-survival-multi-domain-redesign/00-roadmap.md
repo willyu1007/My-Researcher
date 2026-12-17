@@ -42,7 +42,7 @@
 
 | Assumption | Risk if wrong | Validation |
 |---|---|---|
-| Zero-shot `Qwen/Qwen3-Embedding-4B@5cf2132abc99` passes `WG1 ∧ WG2 ∧ WG3` on `WANDS-dev` | Hard-negative `Partial` products or saturated `rating_count` could trigger `Stage-0` stop | Evaluated on `WANDS-dev` before encoding/opening `WANDS-raw-test` |
+| Zero-shot `Qwen/Qwen3-Embedding-4B@5cf2132abc99` passes `WG1 ∧ WG2 ∧ WG3` on `WANDS-dev` | Hard-negative `Partial` products or saturated `rating_count` could trigger `Stage-0` stop | Confirmed in Phase 2 (`WG1`: `n_dev = 119 >= 100`, `WG2`: `AUROC_all = 0.8506 >= 0.70` and `AUROC_part = 0.7902 >= 0.60`, `WG3`: `Primary R@30 = 0.5933 <= 0.85` -> `stage0_passed = true`) |
 | Compact 5-metric main `table*` (`R@20/30/50, C@30, Mean L`) + self-contained proofs fit in `<= 8.90` pages on TeX Live 2024 | Page-10 body spillover under `pdfTeX 1.40.26` | Verified by an early Phase 3A TeX Live 2024 skeleton compile check before full prose drafting |
 
 ## Task relationships
@@ -77,7 +77,7 @@
 - Affected boundaries / entry points: `~/Desktop/phd-compositional-evidence/paper1/v11-experiments/` only (`pilot-trec-ct/`, `evidence-v5/`, `evidence-v10p1/`, `paper2/` strictly read-only).
 - Dependencies: Phase 1 closed (`v11-phase1-protocol-and-dual-consensus`).
 - Exit criteria: Unit tests pass; `pre_unblind_manifest.json` sealed prior to test evaluation; Colab VM stopped (`0.00/hr`); `pilot-trec-ct/` SHA-256 digests unchanged; all scheduled Phase 2 verification items pass (accommodating lawful `WANDS Stage-0` stop if `WG1–WG3` fails).
-- Verification: `v11-phase2-wands-stage0-and-eval`, `v11-phase2-trec-ct-2022-blind-eval`, `v11-phase2-windtunnel-u20-and-latency`, `v11-phase2-colab-zero-idle-waste`.
+- Verification: `v11-phase2-wands-stage0-and-eval` (passed), `v11-phase2-trec-ct-2022-blind-eval` (passed), `v11-phase2-windtunnel-u20-and-latency` (passed), `v11-phase2-colab-zero-idle-waste` (passed). Unanimous `PHASE 2 AUDIT: PASS` from `gpt-6.3-astra` and `Gemini 4 Neon` Extra High (`2026-12-17`). **Phase 2 closed**.
 - Recovery: Isolated in `paper1/v11-experiments/`; `V10.1` and `pilot-trec-ct/` remain untouched (noting honestly that once blind test metrics are unblinded, rollback restores `V10.1` deliverables rather than test blindness).
 
 ### Phase 3 — 9-Page Problem-Driven `V11` Manuscript, `evidence-v11` Suite & Dual-Agent Final Audit
