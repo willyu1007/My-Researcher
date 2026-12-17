@@ -1,0 +1,43 @@
+# Architecture
+
+## Context and current state
+Paper 1 (`V11`, `T-162`) resides at `/Users/yurui/Desktop/phd-compositional-evidence/paper1/` and is frozen:
+- `manuscript/paper1_sigir.pdf` (`11` pp, `~8.80` body pages on P1–P9 + P10–P11 References `[1]–[52]`, `0` warnings, `0` Overfull boxes; `acmart v2.22`, TeX Live 2024 `pdfTeX 1.40.26`).
+- `v11-experiments/` holds sealed Phase 1/2 scripts, `protocol-v11.md`, and pre-unblind manifests. `anonymous-supplement/data/v11/` holds score arrays (`trec_ct_2021_scores.npz`, `trec_ct_2022_scores.npz`, `wands_dev_scores.npz`, `wands_test_scores.npz`, `v11_frozen_fits.json`, `v11_gbdt_trees.npz`).
+- `anonymous-artifacts-v11.zip` is `7.41 MB` (`< 10 MB` budget, `2.59 MB` remaining).
+- `TREC-CT 2022` and `WANDS-test` are permanently unblinded; `TREC-CT 2021` (`n=74`) and `WANDS-dev` (`n=119`) remain the dev-only splits for Phase 1.
+
+## Settled design and boundaries
+
+### 1. Directory and immutability isolation
+- **Strictly read-only (never mutated in `T-163`)**: `v11-experiments/`, `evidence-v11/`, `*-v11*.zip`, `pilot-trec-ct/`, `paper2/`, `paper-order-preserving-fusion/`, `archive/paper1-before-v11-20261217.zip`, and `My-Researcher` app code + foreign `workloads/paper1-clef-tar-order-preservation/code-v3/*`.
+- **Snapshot backup**: `archive/paper1-before-v12-20261218.zip` (verbatim `manuscript/` + `anonymous-supplement/`).
+- **Phase 1 writable zones (disjoint ownership)**:
+  - `paper1/v12-experiments/{mps_methods.py,dev_mps_eval.py,test_mps.py,dev_mps_report.json}` — owned by `neon-pc` (reads only `trec_ct_2021_scores.npz`, `wands_dev_scores.npz`, `v11_frozen_fits.json`, `v11_methods.py`).
+  - `paper1/v12-experiments/stage0_trec_ps/` — owned by coordinator (metadata, upstream license files, mechanical Stage-0 scripts, `stage0_report.json`).
+  - `paper1/manuscript-v12/` — owned by `carbon-pc` (full copy of `manuscript/` during Phase 1–2; original `manuscript/` stays untouched until Phase 3 promotion).
+  - `dev-docs/active/paper1-v12-mps-layout-and-trec-ps/` & `.ai/project/` — owned by coordinator.
+
+### 2. Mundlak Row-Shifted Marginalized Prefix-Survival (`MPS`)
+- **Hierarchical generative calibration**:
+  - Conditional item probability: `p_{qi}(b) = sigmoid(a * (z_{qi} - zbar_q) + b)` in `(0, 1)`, where `zbar_q` is the query-pool mean semantic score.
+  - Shared query random intercept: `B_q | X_q ~ Normal(mu_q, tau^2)`, with `mu_q = beta_0 + beta_1 * zbar_q` (`MPS-4`) or `beta_0 + beta_1 * zbar_q + beta_2 * log M_q` (`MPS-5` / `MPS-5s`).
+  - Jointly integrated inclusion probability: `pi_{qi} = E_{B_q}[p_{qi}(B_q) * F_{K-1}(c_i | B_q)]`, evaluated in log-space via `J`-node Gauss–Hermite quadrature (`logsumexp` over weighted nodes, `J = 128` default, convergence checked over `{32, 64, 128, 256}`).
+  - Conditional prefix survival `F_{K-1}(c_i | b)` is computed with either `Exact PB` (in-place log-space DP, primary, `O(J M_q K)`) or `Prefix-Poisson` (closed-form log-space Poisson CDF, `O(J M_q K)` vectorized, approximation).
+- **Key invariants**:
+  - `0 < p_{qi}(b) < 1` at every quadrature node; zero `exp(-mu)` underflow.
+  - Budget-uniform Bayes optimality for `E[|S_L ∩ T_q|]` across all `L` simultaneously with zero fusion hyperparameters (parameters are fitted solely by likelihood/moment estimation on dev `(z, y)`, never by grid search over `Recall@30`).
+  - Exact target-mass conservation: `sum_i pi_{qi} = E[min(K, sum_i Y_{qi})] <= K` (verified numerically in unit tests).
+  - Negative-covariance dominance: `Cov_B(p_i(B), F_i(B)) <= 0 => E[p_i F_i] <= E[p_i] E[F_i]`.
+  - Continuous limit: as `tau -> 0`, `MPS` reduces to plug-in `Prefix-Survival`.
+- **Single unsettled Phase 1 choice**: Exact variant (`MPS-4`, `MPS-5`, or `MPS-5s` with `log M_q`-only shrinkage) and estimator (two-stage centered FE vs true marginal GLMM MLE), to be locked in `protocol-v12.md` after 20-seed 5-fold dev verification.
+
+### 3. Restructured 9-page manuscript layout (`manuscript-v12/`)
+- Target `8.80–8.85` non-reference pages (`<= 9` hard limit), `acmart v2.22`, `SOURCE_DATE_EPOCH=1797206400 FORCE_SOURCE_DATE=1` for deterministic builds.
+- Section order: `§1` Intro (+ single-column `Fig 1` 6-item concrete example `K=2, L=3`) → `§2` Problem Model & Prefix Crowd-Out (`Prop 1`, `Cor 1.1`) → `§3` Constructive Stage-1.5 Ranking (`Prefix-Survival`, `MPS`, negative-covariance & mass-conservation proposition, 8–10 line `Algorithm 1`, `L_min` bridge) → `§4` Representational Lower Bounds under Over-Fetching (`Theorem 1`, `Theorem 2` tightened 100% self-contained 4-step proof, single-column quartic `Fig 2`) → `§5` Experimental Design & Evidence Layering → `§6` Empirical Results (`Table 1`, anchored `Fig 3`, mechanism ablations, `Type A3`, wind tunnels, `U20`, latency) → `§7` Related Work → `§8` Deployment Guidelines, Limitations & Conclusion → `References`.
+- `Fig 3` (original `Fig 2`) is placed in the LaTeX source before the P7→P8 page overflow so it anchors on P7/P8 adjacent to `§6.2` instead of floating to P9.
+
+### 4. Three-tier evidence layering & `Type A3` Stage-0 contract
+- `V11` `CT22` / `WANDS-test`: `pre-registered confirmatory` (unchanged).
+- `V12` `CT22` / `WANDS-test`: `post-diagnostic locked-rule retrospective extension`.
+- `Type A3` (`TREC Product Search 2023+2024 + ESCI-S` primary): `prospective held-out evaluation`. Mechanical Stage-0 gate inspects only license files, `ratings`/`stars` coverage (`>= 90%`), 2023/2024 label alignment, deduplication, leakage-field exclusion (`ratings`, `stars`, `reviews`, `best_seller_rank`), and `N_qual` (`|Grade=3| >= 10`, `|I_q| >= 1`, `M_q > 30`). No model inference or relevance-score inspection is permitted during Stage-0.

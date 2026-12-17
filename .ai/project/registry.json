@@ -1344,6 +1344,14 @@
       "updated": "2026-12-17",
       "dev_docs_path": "dev-docs/active/paper1-v11-prefix-survival-multi-domain-redesign",
       "feature_id": "F-000"
+    },
+    {
+      "id": "T-163",
+      "slug": "paper1-v12-mps-layout-and-trec-ps",
+      "status": "in-progress",
+      "updated": "2026-12-18",
+      "dev_docs_path": "dev-docs/active/paper1-v12-mps-layout-and-trec-ps",
+      "feature_id": "F-000"
     }
   ]
 }

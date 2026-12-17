@@ -18,12 +18,13 @@ next step here.
 <!-- AUTO-GENERATED:START dashboard -->
 ## Summary
 
-- Tasks: 161 (planned: 1, in-progress: 2, blocked: 1, done: 9, archived: 148)
+- Tasks: 162 (planned: 1, in-progress: 3, blocked: 1, done: 9, archived: 148)
 
 ## Recently registered or status-changed tasks
 
 | Task | Status | Feature | Dev Docs |
 | --- | --- | --- | --- |
+| T-163 paper1-v12-mps-layout-and-trec-ps | in-progress | F-000 | dev-docs/active/paper1-v12-mps-layout-and-trec-ps |
 | T-162 paper1-v11-prefix-survival-multi-domain-redesign | done | F-000 | dev-docs/active/paper1-v11-prefix-survival-multi-domain-redesign |
 | T-160 paper-writing-management-and-review-panel | in-progress | F-004 | dev-docs/active/paper-writing-management-and-review-panel |
 | T-159 paper-implementation-real-flow-findings | done | F-001 | dev-docs/active/paper-implementation-real-flow-findings |
@@ -43,5 +44,4 @@ next step here.
 | T-068 topic-selection-backend-decision-chain-acceptance | archived | F-001 | dev-docs/archive/topic-selection-backend-decision-chain-acceptance |
 | T-069 experiment-foundation-design-review-sync | archived | F-001 | dev-docs/archive/experiment-foundation-design-review-sync |
 | T-070 experiment-foundation-dataset-registry-contracts | archived | F-001 | dev-docs/archive/experiment-foundation-dataset-registry-contracts |
-| T-071 experiment-foundation-benchmark-protocol-contracts | archived | F-001 | dev-docs/archive/experiment-foundation-benchmark-protocol-contracts |
 <!-- AUTO-GENERATED:END dashboard -->

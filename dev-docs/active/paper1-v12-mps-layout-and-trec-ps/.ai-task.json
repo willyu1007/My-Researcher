@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "task_id": "T-163",
+  "slug": "paper1-v12-mps-layout-and-trec-ps",
+  "keywords": [
+    "paper1-v12",
+    "prefix-survival",
+    "marginalized-prefix-survival",
+    "mundlak",
+    "trec-product-search",
+    "sigir-2027"
+  ]
+}
