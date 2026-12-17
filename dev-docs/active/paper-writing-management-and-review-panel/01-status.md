@@ -5,8 +5,8 @@ Build a formal CS top-conference English LaTeX paper writing management and cros
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 4 upstream validation. P516 Cycle 1 remains deferred. Paper 2 **Anchor A** (single-vector collapse to fixed-budget dynamic condition verification and grounded readout) was locked on 2026-12-17 (`anchor-a/protocol.md`). The 7B reader passed consistency checks but missed the readout target; offline scoring and certificate replay are verified. Both Phase 4 checks remain open.
-- Next step: Confirm launch of Anchor-A Stage 1 (TREC-CT 2021 `top-50` `3,700`-pair cross-encoder ladder on Colab L4: `Qwen/Qwen3-Reranker-4B` with/without eligibility ablation and `BAAI/bge-reranker-v2-m3`, keeping TREC-CT 2022 sealed), then design the Stage 2 fixed-budget decomposed verifier from the measured headroom. The optional 14B replication has no recorded result.
+- Current phase: Phase 4 upstream validation. P516 Cycle 1 remains deferred. Paper 2 **Anchor A** was locked on 2026-12-17 (`anchor-a/protocol.md`), and **Stage 1** completed on Colab L4 (`92aa5585`, `1.14 CU`, 0 truncations, 0 OOM, `0.00/hr` verified): Gate **`S1-A_HEADROOM_REMAINS`** (`Qwen3-Reranker-4B` full `A21=0.6247`, `leak_g1@10=35.14%`, `<eligibility>` ablation delta `+0.0194 [-0.0017, +0.0417]`; `BGE-Reranker-v2-m3` `A21=0.4760`). Both Phase 4 checks remain open; TREC-CT 2022 remains sealed.
+- Next step: Confirm launch of Anchor-A Stage 2 (fixed-budget `r` decomposed clause-anchored verifier vs holistic LLM judge and reranker baselines on TREC-CT 2021 `dev`, keeping TREC-CT 2022 sealed), plus optional FollowIR Stage-3 transfer afterward. The optional 14B `readout-v2` replication has no recorded result.
 - Blocker: none
 
 ## Done when
