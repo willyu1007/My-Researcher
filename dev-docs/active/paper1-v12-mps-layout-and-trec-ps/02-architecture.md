@@ -30,7 +30,7 @@ Paper 1 (`V11`, `T-162`) resides at `/Users/yurui/Desktop/phd-compositional-evid
   - Exact target-mass conservation: `sum_i pi_{qi} = E[min(K, sum_i Y_{qi})] <= K` (verified numerically in unit tests).
   - Negative-covariance dominance: `Cov_B(p_i(B), F_i(B)) <= 0 => E[p_i F_i] <= E[p_i] E[F_i]`.
   - Continuous limit: as `tau -> 0`, `MPS` reduces to plug-in `Prefix-Survival`.
-- **Single unsettled Phase 1 choice**: Exact variant (`MPS-4`, `MPS-5`, or `MPS-5s` with `log M_q`-only shrinkage) and estimator (two-stage centered FE vs true marginal GLMM MLE), to be locked in `protocol-v12.md` after 20-seed 5-fold dev verification.
+- **Locked primary specification (`2026-12-18`)**: **`GLMM-MPS-5s-EB (pair, Exact PB, J=128)`** (stateless 21-node AGHQ marginal GLMM MLE + closed-form positive-part LRT profile-curvature EB shrinkage on standardized `log M_q` only, never penalizing `zbar_q`, joint penalized refit; paired with `Prefix-Poisson` approximation and mandatory `GLMM-MPS-4` secondary ablation).
 
 ### 3. Restructured 9-page manuscript layout (`manuscript-v12/`)
 - Target `8.80–8.85` non-reference pages (`<= 9` hard limit), `acmart v2.22`, `SOURCE_DATE_EPOCH=1797206400 FORCE_SOURCE_DATE=1` for deterministic builds.
@@ -40,4 +40,4 @@ Paper 1 (`V11`, `T-162`) resides at `/Users/yurui/Desktop/phd-compositional-evid
 ### 4. Three-tier evidence layering & `Type A3` Stage-0 contract
 - `V11` `CT22` / `WANDS-test`: `pre-registered confirmatory` (unchanged).
 - `V12` `CT22` / `WANDS-test`: `post-diagnostic locked-rule retrospective extension`.
-- `Type A3` (`TREC Product Search 2023+2024 + ESCI-S` primary): `prospective held-out evaluation`. Mechanical Stage-0 gate inspects only license files, `ratings`/`stars` coverage (`>= 90%`), 2023/2024 label alignment, deduplication, leakage-field exclusion (`ratings`, `stars`, `reviews`, `best_seller_rank`), and `N_qual` (`|Grade=3| >= 10`, `|I_q| >= 1`, `M_q > 30`). No model inference or relevance-score inspection is permitted during Stage-0.
+- `Type A3` (`TREC Product Search 2023+2024 + ESCI-S` primary, `2025 001–050` separate external): `prospective held-out evaluation`. Corpus & `ESCI-S` metadata are `Apache-2.0`; NIST qrels/topics have separate NIST provenance (public zip ships score-only `.npz`, zero raw grades). Value-level sanitizer (`sanitize_trec_ps.py`, `558ff373...`) strips scraped Amazon product-details bullets and inline rating/star/BSR/ASIN/price strings into frozen `trec_ps_clean_serialized.jsonl.gz` (`07c46956...`, `0/57,757` residual hard hits). Approved `P1-1` amendment qualifies queries by `|Grade >= 2| >= 10, |I_q| >= 1, M_q > 30` (`n = 157` on `2023+2024`, retaining `grade == 3` `n = 71` sensitivity); approved `P1-2` locks **`Option S2`** primary (`WANDS-dev 119 -> TREC-PS 2023+2024 157`, 3-origin-group stratified 20k bootstrap `PCG64(20261218)`) with `S1` stratified 5-fold OOF as principal secondary and exhaustive 4-row Gate C (`>= 2.0 pp` `CT22` guard).
