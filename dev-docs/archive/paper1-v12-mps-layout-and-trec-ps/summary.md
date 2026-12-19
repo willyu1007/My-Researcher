@@ -129,3 +129,12 @@ None.
 - Two bibliography entries (`LeeShraibman2013`, `LvWang2012`) retain empty `pdf_uri` fields to
   preserve the locked 55-destination check.
 - Tracked on placeholder `M-000` / `F-000` matching `T-155` and `T-162` (external paper artifact).
+
+## Post-archive addendum (2026-12-19, Claude Opus 5.5 copyedit)
+
+An independent cold-read AC/PC review and copyedit by `Claude Opus 5.5 (High)` (`opus-editor`, swarm `#73`) found `P0 = 0`, `P1 = 0`, `P2 = 9` (7 fixed: `D1` Corollary 1.1 set cardinality `{85,87,...,107}` → ten ranks from 85 to 107; `D2` prior nit `M72` `"nor can"`; `D3` Prop. 3 `"decreases"` → `"non-increasing"`; `D4` `§6.2` `S1` gain attribution; `D5a/b/c` softened `"explains"`, `"confirming"`, `"strong"`; `D6` Limitations relative clause; plus 2 cosmetic report-only items: `D7` `Fig 3(b)` legend crossing dashed line on frozen figure, `D8` P2 `flushbottom` list stretch). Applied the combined defect + style patch plus 3 micro-edits (Abstract widow pull-up, `L123` `however`, `L366` explicit `GLMM-MPS` subject) strictly to `manuscript/paper1_sigir.tex` (233/233 decimals and 57/57 citations unchanged; `0` warnings, `0` Overfull, 11 pp., `~8.85` body pp., `M72` now closed). Only three deliverables changed:
+- `manuscript/paper1_sigir.tex`: `5b4c25b4f0d6e1ea695cec576e050f39d3de322afa85fedc1a476735ba728ec1`
+- `manuscript/paper1_sigir.pdf` (11 pp., `770,643 B`): `a799dac3d2d8a14368ab763c55daed233291f6178b9e1bfbaca6da417eeb672b`
+- `paper1-source-v12.zip` (54 files, `342,327 B`): `abffad71abc51436816b6b358d33427988158eaa6098658033cce3609c2d6100`
+
+Both supplements (`theorem31_proof_note.pdf`, `paper1_sigir_appendix.pdf`), `anonymous-supplement-v12.zip`, `anonymous-artifacts-v12.zip`, and pushed anonymous mirror commit `5209c71fe8ea4854187bbbb0e92d282b31db3848` remain 100% byte-identical.
