@@ -1352,6 +1352,14 @@
       "updated": "2026-12-19",
       "dev_docs_path": "dev-docs/archive/paper1-v12-mps-layout-and-trec-ps",
       "feature_id": "F-000"
+    },
+    {
+      "id": "T-164",
+      "slug": "t161-scientific-review-integration",
+      "status": "planned",
+      "updated": "2026-12-19",
+      "dev_docs_path": "dev-docs/active/t161-scientific-review-integration",
+      "feature_id": "F-001"
     }
   ]
 }

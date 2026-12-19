@@ -18,7 +18,7 @@ next step here.
 <!-- AUTO-GENERATED:START dashboard -->
 ## Summary
 
-- Tasks: 162 (planned: 1, in-progress: 2, blocked: 1, done: 8, archived: 150)
+- Tasks: 163 (planned: 2, in-progress: 2, blocked: 1, done: 8, archived: 150)
 
 ## Recently registered or status-changed tasks
 
@@ -26,6 +26,7 @@ next step here.
 | --- | --- | --- | --- |
 | T-162 paper1-v11-prefix-survival-multi-domain-redesign | archived | F-000 | dev-docs/archive/paper1-v11-prefix-survival-multi-domain-redesign |
 | T-163 paper1-v12-mps-layout-and-trec-ps | archived | F-000 | dev-docs/archive/paper1-v12-mps-layout-and-trec-ps |
+| T-164 t161-scientific-review-integration | planned | F-001 | dev-docs/active/t161-scientific-review-integration |
 | T-160 paper-writing-management-and-review-panel | in-progress | F-004 | dev-docs/active/paper-writing-management-and-review-panel |
 | T-159 paper-implementation-real-flow-findings | done | F-001 | dev-docs/active/paper-implementation-real-flow-findings |
 | T-158 paper-workspace-agent-uiux-redesign | done | F-002 | dev-docs/active/paper-workspace-agent-uiux-redesign |
@@ -43,5 +44,4 @@ next step here.
 | T-147 topic-selection-research-checkpoint-control-plane | archived | F-001 | dev-docs/archive/topic-selection-research-checkpoint-control-plane |
 | T-068 topic-selection-backend-decision-chain-acceptance | archived | F-001 | dev-docs/archive/topic-selection-backend-decision-chain-acceptance |
 | T-069 experiment-foundation-design-review-sync | archived | F-001 | dev-docs/archive/experiment-foundation-design-review-sync |
-| T-070 experiment-foundation-dataset-registry-contracts | archived | F-001 | dev-docs/archive/experiment-foundation-dataset-registry-contracts |
 <!-- AUTO-GENERATED:END dashboard -->

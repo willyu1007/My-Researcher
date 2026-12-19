@@ -200,6 +200,7 @@
 | T-156 experiment-preparation-pi-ef-continuity | done | dev-docs/active/experiment-preparation-pi-ef-continuity |
 | T-157 topic-selection-stage-admission-refinement | done | dev-docs/active/topic-selection-stage-admission-refinement |
 | T-159 paper-implementation-real-flow-findings | done | dev-docs/active/paper-implementation-real-flow-findings |
+| T-164 t161-scientific-review-integration | planned | dev-docs/active/t161-scientific-review-integration |
 
 ### F-002 Desktop Frontend Foundation
 

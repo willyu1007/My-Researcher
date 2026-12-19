@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "task_id": "T-164",
+  "slug": "t161-scientific-review-integration",
+  "keywords": [
+    "t-161-integration",
+    "scientific-review-obligations",
+    "submission-readiness",
+    "origin-main-merge",
+    "venue-profile-reconciliation",
+    "llm-prompt-reconciliation"
+  ]
+}
