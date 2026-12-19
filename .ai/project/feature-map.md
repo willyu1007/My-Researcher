@@ -54,7 +54,7 @@
 | T-146 llm-config-ui-style-conformance | archived | dev-docs/archive/llm-config-ui-style-conformance |
 | T-149 literature-embedding-vector-persistence | archived | dev-docs/archive/literature-embedding-vector-persistence |
 | T-155 compositional-evidence-first-paper-search | in-progress | dev-docs/active/compositional-evidence-first-paper-search |
-| T-162 paper1-v11-prefix-survival-multi-domain-redesign | done | dev-docs/active/paper1-v11-prefix-survival-multi-domain-redesign |
+| T-162 paper1-v11-prefix-survival-multi-domain-redesign | archived | dev-docs/archive/paper1-v11-prefix-survival-multi-domain-redesign |
 | T-163 paper1-v12-mps-layout-and-trec-ps | done | dev-docs/active/paper1-v12-mps-layout-and-trec-ps |
 
 ### F-003 Agent Execution Lines & Tool Surface

@@ -1340,9 +1340,9 @@
     {
       "id": "T-162",
       "slug": "paper1-v11-prefix-survival-multi-domain-redesign",
-      "status": "done",
-      "updated": "2026-12-17",
-      "dev_docs_path": "dev-docs/active/paper1-v11-prefix-survival-multi-domain-redesign",
+      "status": "archived",
+      "updated": "2026-12-19",
+      "dev_docs_path": "dev-docs/archive/paper1-v11-prefix-survival-multi-domain-redesign",
       "feature_id": "F-000"
     },
     {
