@@ -134,13 +134,14 @@ None.
 
 An independent cold-read AC/PC review and copyedit by `Claude Opus 5.5 (High)` (`opus-editor`, swarm `#73`) found `P0 = 0`, `P1 = 0`, and 10 `P2` rows (`D1–D6` including `D5a/b/c` = 8 fixed: `D1` Corollary 1.1 set cardinality `{85,87,...,107}` → ten ranks from 85 to 107; `D2` prior nit `M72` `"nor can"`; `D3` Prop. 3 `"decreases"` → `"non-increasing"`; `D4` `§6.2` `S1` gain attribution; `D5a/b/c` softened `"explains"`, `"confirming"`, `"strong"`; `D6` Limitations relative clause; plus 2 cosmetic report-only items: `D7` frozen `Fig 3(b)` legend crossing dashed line, `D8` P2 `flushbottom` list stretch). A subsequent 4-agent read-only final audit (`gpt-6.3-astra` `xhigh`, `neon-pc`, `carbon-pc`, `opus-editor`) caught one mathematical quantifier regression (`P1-A` in Abstract: `"in any embedding dimension"` → restored `"with unrestricted embedding dimension"`) plus bounded `P2` polish (`P2-A` `L226` zero-exception reduction qualification, `L366` `"still below Primary-only's 0.756"`, appendix `L40` `P2-B` removing inaccurate `"1 FP32 ULP"` gloss, adding `Qwen/Qwen3-Embedding-4B` to `model_manifest.json`, loosening `requirements.txt` to `numpy>=2.0,<3`, polishing `core-readme.md` / `DATA-SOURCES.md` / `manuscript/README.md`, and removing empty `anonymous-supplement 2/`).
 
-Final verified `1b` deliverables (`check_source.sh` 3/3 byte match, `verify_local.py` 27/27 PASS, `SHA256SUMS` 39/39 OK, `DELIVERABLES.sha256` 33/33 OK, `0` warnings, `0` Overfull, `~8.9` body pp., `M72` closed):
-- `manuscript/paper1_sigir.tex`: `fb8f6adcd5053a35f1716152ff79ca5724a9f7c7b4f3116acc73f69e37abb76c`
-- `manuscript/paper1_sigir.pdf` (11 pp., `770,640 B`): `a7d73fa29669e715827e090b98c3fd94375ec880d11dfdce0fbb8eb6e1ad40f7`
+Final verified `1b` + Figure/Table caption & `Fig 3(b)` legend (`D7` closed) deliverables (`check_source.sh` 3/3 byte match, `verify_local.py` 27/27 PASS, `SHA256SUMS` 39/39 OK, `DELIVERABLES.sha256` 33/33 OK, `0` warnings, `0` Overfull, `~8.9` body pp., `M72` and `D7` closed):
+- `manuscript/paper1_sigir.tex`: `f47d37f67807fd08311fae907f6f00f4e0ae677c7e28d5c86bbfaff5ac397182`
+- `manuscript/paper1_sigir.pdf` (11 pp., `771,767 B`): `4d3cd76962101dac12d4df768d36ebdfedc0671b3baf8f9aa2b974a7c61a0797`
+- `manuscript/figures/v11_diagnostics.pdf` (`33,535 B`): `cc25df6db2b1acefacb7f6c72a0d316357500a3a794b6ad71e79093cb9bbd87f`
 - `manuscript/theorem31_proof_note.pdf` (24 pp., `566,165 B`, unchanged): `6dd29c11290ac4a6271a0cf450a901509a4eecadd607ca0a10a5fe1d5c644007`
-- `manuscript/paper1_sigir_appendix.pdf` (28 pp., `803,866 B`): `b4867ba75b1950721663b4bd0817c72cdd43b2fdd798f2d351a6b0c3fcc76923`
-- `paper1-source-v12.zip` (54 files, `342,327 B`): `b50f93fc891184908eb4b399016723cecb0dff391bfd6aa49c3b8c1932528f9b`
-- `anonymous-supplement-v12.zip` (198 files, `14,441,541 B`): `202ff080af8afeb5c303ffa84784c766217616140d06ec08e0a429b4a2e8270d`
-- `anonymous-artifacts-v12.zip` (75 files, `8,491,648 B < 10 MB`): `53e27e6c11481ed6cc1ebb62319492f7c32d51d9705b05a439edb0e337c4ade4`
+- `manuscript/paper1_sigir_appendix.pdf` (28 pp., `803,866 B`, unchanged since `1b`): `b4867ba75b1950721663b4bd0817c72cdd43b2fdd798f2d351a6b0c3fcc76923`
+- `paper1-source-v12.zip` (54 files, `342,574 B`): `f6c5f8071b87fe838879c144f9fce9e63e49bf2b00a88b174ea917d1fbd692ec`
+- `anonymous-supplement-v12.zip` (198 files, `14,441,724 B`): `4b0c7a6f2b10280c3c30684557bd49bdbe1fa580530c702988f64738ae479580`
+- `anonymous-artifacts-v12.zip` (75 files, `8,491,648 B < 10 MB`, unchanged since `1b`): `53e27e6c11481ed6cc1ebb62319492f7c32d51d9705b05a439edb0e337c4ade4`
 - Anonymous mirror remote `main` pushed via `--force-with-lease` over `5209c71` to single orphan commit `953a9cfd2f378fa1e80c38984aba4621425a5a1e` (`Anonymous Authors <anonymous@example.org>`, UTC `+0000`; pending dashboard **Force update**; local `paper-order-preserving-fusion/` untouched `153/153 OK`).
 - Unanimous 4-agent Option D backup branches pushed without force-push (leaving `origin/main` `58964e22` untouched): `backup/local-main-20261219` and `backup/origin-main-t161-20261216`.
