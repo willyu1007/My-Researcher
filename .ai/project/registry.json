@@ -1348,9 +1348,9 @@
     {
       "id": "T-163",
       "slug": "paper1-v12-mps-layout-and-trec-ps",
-      "status": "done",
+      "status": "archived",
       "updated": "2026-12-19",
-      "dev_docs_path": "dev-docs/active/paper1-v12-mps-layout-and-trec-ps",
+      "dev_docs_path": "dev-docs/archive/paper1-v12-mps-layout-and-trec-ps",
       "feature_id": "F-000"
     }
   ]
