@@ -145,3 +145,10 @@ Final verified `1b` + Figure/Table caption & `Fig 3(b)` legend (`D7` closed) del
 - `anonymous-artifacts-v12.zip` (75 files, `8,491,648 B < 10 MB`, unchanged since `1b`): `53e27e6c11481ed6cc1ebb62319492f7c32d51d9705b05a439edb0e337c4ade4`
 - Anonymous mirror remote `main` pushed via `--force-with-lease` over `5209c71` to single orphan commit `953a9cfd2f378fa1e80c38984aba4621425a5a1e` (`Anonymous Authors <anonymous@example.org>`, UTC `+0000`; pending dashboard **Force update**; local `paper-order-preserving-fusion/` untouched `153/153 OK`).
 - Unanimous 4-agent Option D backup branches pushed without force-push (leaving `origin/main` `58964e22` untouched): `backup/local-main-20261219` and `backup/origin-main-t161-20261216`.
+
+## Post-archive addendum (2026-12-21, Abstract readability & 3-contribution pivot polish)
+
+Rewrote the `\begin{abstract}` in `manuscript/paper1_sigir.tex` (255 plain words, zero bold, zero undefined math symbols, no abrupt `Stage 1.5` or `AUROC`, explicit `"In this paper, we make three contributions:"` pivot at Sentence 3 / word 71 followed by `Theoretically,` / `Algorithmically,` / `Empirically,` / `Conversely,`). Recompiled and resealed ONLY the 3 affected deliverables (`check_source.sh` 3/3 byte match, `verify_local.py` 27/27 PASS, `SHA256SUMS` 39/39 OK, `DELIVERABLES.sha256` 33/33 OK, `0` warnings, `0` Overfull, 11 pp., `~8.9` body pp.; `theorem31_proof_note.pdf`, `paper1_sigir_appendix.pdf`, `anonymous-supplement-v12.zip`, `anonymous-artifacts-v12.zip`, and anonymous mirror commit `953a9cf` remain 100% byte-identical):
+- `manuscript/paper1_sigir.tex`: `53d24e33c7040580bb0edef052aff59e6d789cf22dc72d081b3e3b5f32c0dfda`
+- `manuscript/paper1_sigir.pdf` (11 pp., `770,431 B`): `43e5950e3e018a4d0d76905afaa00ac6ece92d35b673accd9354273aaa435714`
+- `paper1-source-v12.zip` (54 files, `342,584 B`): `63257054b95867f74882ada2a5365daf803e5dca08f8f6f1bb0552dab2a5d693`
