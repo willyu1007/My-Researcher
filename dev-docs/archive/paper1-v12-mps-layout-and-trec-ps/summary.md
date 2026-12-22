@@ -152,3 +152,16 @@ Rewrote the `\begin{abstract}` in `manuscript/paper1_sigir.tex` (255 plain words
 - `manuscript/paper1_sigir.tex`: `53d24e33c7040580bb0edef052aff59e6d789cf22dc72d081b3e3b5f32c0dfda`
 - `manuscript/paper1_sigir.pdf` (11 pp., `770,431 B`): `43e5950e3e018a4d0d76905afaa00ac6ece92d35b673accd9354273aaa435714`
 - `paper1-source-v12.zip` (54 files, `342,584 B`): `63257054b95867f74882ada2a5365daf803e5dca08f8f6f1bb0552dab2a5d693`
+
+## Post-archive addendum (2026-12-22, 3-agent cold-read continuity & Figure 1 redesign polish)
+
+Following a 3-way independent read-only cold-read audit (`gpt-6.3-astra High`, `neon-pc`, `carbon-pc`) across all 9 rendered body pages and full source, resolved all P1+P2 continuity and figure/table self-containedness issues with zero changes to experiments, numbers, claims, supplement PDFs, or `anonymous-artifacts-v12.zip` / live mirror `953a9cf`:
+- Redesigned `Figure 1` graphic (`make_v12_figures.py` → `fig1_pipeline_example.pdf`) & 6-line caption to remove premature `Stage 1.5`/`S_3`/`L_min` jargon, add plain-English takeaway (`Why High Eligibility Can Crowd Out Early Targets`), clarify top-2 return truncation, and anchor `Stage 1 -> Stage 1.5 -> Stage 2` directly above Figure 1 on Page 1.
+- Restored `exact Poisson-binomial scoring (Exact PB)` in Abstract (247 words) and `§3.1`, aligned Intro's 3 contributions 1-to-1 with Abstract, fixed `Algorithm 1` (`(\log P_{-1}\equiv-\infty)` moved from Line 4 to Line 5, inline state glosses, zero line wraps), added `Corollary 1.1` forward preview + `§3.2`/`§4` bridges + `outsiders` → `non-target eligibles` + `Figure 2` self-contained caption, explicitly documented `Figure 3(b)` inverse-temperature formula `p_d=\sigma(\gamma_{\mathrm{cal}}(az_d+b))`, resolved `Table 3` vs. prose exact-order (`72/72->29/72`) vs. `C@20` (`72/72`) distinction, expanded all first-use acronyms (`LLM`, `AUROC`, `CC`, `DAT`, `LTR`, `GBDT`, `CT22`, `TREC-PS`, `DP`, `TMM`, `CIs`, `CV`, `GLMM-MPS`, `B_q`, `\bar{z}_q`, `ANN`), and removed unprinted `S1/S12/S14/S17/S18` prose prefixes in favor of Table 2's row names.
+- Updated deliverables (`check_source.sh` 3/3 PDF byte match, `verify_local.py` 27/27 PASS, `SHA256SUMS` 39/39 OK, `DELIVERABLES.sha256` 33/33 OK, `0` warnings, `0` Overfull, 11 pp., `~8.85` body pp.):
+  - `manuscript/figures/fig1_pipeline_example.pdf`: `10a867cf4f376b487f7386c5fa2c50213413e872a2540906e40dcd99d816fb6f`
+  - `manuscript/paper1_sigir.tex`: `6723b8e01ab7c346f2b6b911929f43e0f43f6de4678ec7a9cbe40f90764ea117`
+  - `manuscript/paper1_sigir.pdf` (11 pp., `766,817 B`): `0035dea2754bd566d723b65a5c5574aac7f1f97dba901e2fe1e5e487f8b91151`
+  - `paper1-source-v12.zip` (54 files, `342,242 B`): `5ac9a888575df91c646130167ce096bef6c1b32ff18ce43c2f036b7917efb846`
+  - `anonymous-supplement-v12.zip` (198 files, `14,441,643 B`): `9b3bbaf378b97beb8044fe9b084438cc8440d3df0911309c1d842486344d3208`
+  - Unchanged: `theorem31_proof_note.pdf` (`6dd29c11...`), `paper1_sigir_appendix.pdf` (`b4867ba7...`), `anonymous-artifacts-v12.zip` (`53e27e6c...`), anonymous mirror `953a9cf`.
