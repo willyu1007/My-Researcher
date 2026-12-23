@@ -1364,7 +1364,7 @@
     {
       "id": "T-165",
       "slug": "paper2-adaptive-batched-prefix-survival",
-      "status": "planned",
+      "status": "in-progress",
       "updated": "2026-12-23",
       "dev_docs_path": "dev-docs/active/paper2-adaptive-batched-prefix-survival",
       "feature_id": "F-000"
@@ -1372,7 +1372,7 @@
     {
       "id": "T-166",
       "slug": "paper3-saturating-multivector-representation",
-      "status": "planned",
+      "status": "in-progress",
       "updated": "2026-12-23",
       "dev_docs_path": "dev-docs/active/paper3-saturating-multivector-representation",
       "feature_id": "F-000"

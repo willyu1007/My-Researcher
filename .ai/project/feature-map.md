@@ -56,8 +56,8 @@
 | T-155 compositional-evidence-first-paper-search | in-progress | dev-docs/active/compositional-evidence-first-paper-search |
 | T-162 paper1-v11-prefix-survival-multi-domain-redesign | archived | dev-docs/archive/paper1-v11-prefix-survival-multi-domain-redesign |
 | T-163 paper1-v12-mps-layout-and-trec-ps | archived | dev-docs/archive/paper1-v12-mps-layout-and-trec-ps |
-| T-165 paper2-adaptive-batched-prefix-survival | planned | dev-docs/active/paper2-adaptive-batched-prefix-survival |
-| T-166 paper3-saturating-multivector-representation | planned | dev-docs/active/paper3-saturating-multivector-representation |
+| T-165 paper2-adaptive-batched-prefix-survival | in-progress | dev-docs/active/paper2-adaptive-batched-prefix-survival |
+| T-166 paper3-saturating-multivector-representation | in-progress | dev-docs/active/paper3-saturating-multivector-representation |
 
 ### F-003 Agent Execution Lines & Tool Surface
 

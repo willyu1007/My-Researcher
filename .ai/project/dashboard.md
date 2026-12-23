@@ -18,14 +18,14 @@ next step here.
 <!-- AUTO-GENERATED:START dashboard -->
 ## Summary
 
-- Tasks: 165 (planned: 4, in-progress: 2, blocked: 1, done: 8, archived: 150)
+- Tasks: 165 (planned: 2, in-progress: 4, blocked: 1, done: 8, archived: 150)
 
 ## Recently registered or status-changed tasks
 
 | Task | Status | Feature | Dev Docs |
 | --- | --- | --- | --- |
-| T-165 paper2-adaptive-batched-prefix-survival | planned | F-000 | dev-docs/active/paper2-adaptive-batched-prefix-survival |
-| T-166 paper3-saturating-multivector-representation | planned | F-000 | dev-docs/active/paper3-saturating-multivector-representation |
+| T-165 paper2-adaptive-batched-prefix-survival | in-progress | F-000 | dev-docs/active/paper2-adaptive-batched-prefix-survival |
+| T-166 paper3-saturating-multivector-representation | in-progress | F-000 | dev-docs/active/paper3-saturating-multivector-representation |
 | T-162 paper1-v11-prefix-survival-multi-domain-redesign | archived | F-000 | dev-docs/archive/paper1-v11-prefix-survival-multi-domain-redesign |
 | T-163 paper1-v12-mps-layout-and-trec-ps | archived | F-000 | dev-docs/archive/paper1-v12-mps-layout-and-trec-ps |
 | T-164 t161-scientific-review-integration | planned | F-001 | dev-docs/active/t161-scientific-review-integration |
