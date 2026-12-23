@@ -5,8 +5,8 @@ Design, prove, and validate a training-free, calibration-shift-robust batched ad
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 1 (Shared Milestone M0 COMPLETED at `0 GPU CU`, strictly dev/val) — Ready for Phase 1 closeout / Phase 2 design decision
-- Next step: Review Shared Milestone M0 results (Scenario Parameterization Proof + Precision Ladder `4W_R1Prior` / `4W_R3Prior` beating all in-domain 4W baselines on 6/8 panels) and decide whether to proceed directly to `T-165` Phase 2 pre-registered blind freeze or run one additional cross-domain `R3` prior-transfer ablation first.
+- Current phase: Phase 1 COMPLETED (`0 GPU CU`, strictly dev/val — Shared Milestone M0 + Cross-Domain / Cross-Backbone / 15-Shot Transfer verified) — Ready for Phase 2 pre-registered blind-test freeze
+- Next step: Obtain user approval to freeze the Phase 2 pre-registered blind-test protocol (primary methods: zero-training `4W_R1Prior` + 15-query onboarding `4W_FS15Prior` / full `4W_R3Prior` with cross-backbone invariance test) before a single-pass evaluation on `STaRK-test`, `WANDS-test`, and `CT22`.
 - Blocker: none
 
 ## Done when
