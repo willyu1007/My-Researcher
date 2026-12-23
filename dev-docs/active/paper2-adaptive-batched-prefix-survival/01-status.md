@@ -5,8 +5,8 @@ Design, prove, and validate a training-free, calibration-shift-robust batched ad
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 2 (Pre-Registered Protocol FROZEN & SHA-256 SEALED — executing single-pass blind evaluation on `WANDS-test`, `CT22`, `STaRK-test`)
-- Next step: Complete single-pass blind evaluation across all 8 blind panels (`WANDS-test`, `CT22 G=2/G>=1`, `STaRK-test rank/price`) with Holm-Bonferroni corrected 95% CIs.
+- Current phase: Phase 2 Single-Pass Blind Evaluation COMPLETED (`2026-12-23`, 8/8 blind panels verified with SHA-256 protocol seal, `0` stopping violations) — Ready for Phase 3 manuscript & artifact drafting
+- Next step: Draft Paper 2 manuscript & sealed artifact bundle (`P2-A4` / `P2-V2`) from the locked Phase 2 blind evaluation report (`t165_blind_report_all.json`: `4W_R3DevPrior` #1 `Macro8=0.6450`, `4W_FS15Prior` #2 `0.6443`, `1W_R3DevMarg` #3 `0.6336` beating `1W_CC_Dev` on 8/8 blind panels, `4W_R1Prior` zero-training #4 `0.6316` beating in-domain `4W_AdaptCC_Dev 0.6296`; Holm-Bonferroni `p_H<=0.0336` on 5/5 `STaRK-test` panels vs `UnifB` and `p_H<=0.0408` on 5/8 panels vs `AdaptCC_ZS`). Keep legacy external `../paper2/` untouched.
 - Blocker: none
 
 ## Done when
