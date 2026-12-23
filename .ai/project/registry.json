@@ -1360,6 +1360,22 @@
       "updated": "2026-12-19",
       "dev_docs_path": "dev-docs/active/t161-scientific-review-integration",
       "feature_id": "F-001"
+    },
+    {
+      "id": "T-165",
+      "slug": "paper2-adaptive-batched-prefix-survival",
+      "status": "planned",
+      "updated": "2026-12-23",
+      "dev_docs_path": "dev-docs/active/paper2-adaptive-batched-prefix-survival",
+      "feature_id": "F-000"
+    },
+    {
+      "id": "T-166",
+      "slug": "paper3-saturating-multivector-representation",
+      "status": "planned",
+      "updated": "2026-12-23",
+      "dev_docs_path": "dev-docs/active/paper3-saturating-multivector-representation",
+      "feature_id": "F-000"
     }
   ]
 }
