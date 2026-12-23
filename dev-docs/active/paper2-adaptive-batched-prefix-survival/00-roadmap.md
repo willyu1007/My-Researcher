@@ -82,12 +82,12 @@
 
 ## Kickoff gate
 
-- Status: pending
-- Authorized boundary: none
-- [ ] Decisions: researcher confirms Feature placement, external workspace naming, and Phase 1 redesign direction for Wave-1 / Safe-VOI shortfalls.
-- [ ] Design: settled algorithm interface and stopping-aware objective reflected in `02-architecture.md`.
-- [ ] Route: Phase 1 diagnostic and redesign plan approved for execution.
-- [ ] Verification: Phase 1–3 verification items recorded in `verification.md`.
+- Status: ready
+- Authorized boundary: through phase 1
+- [x] Decisions: researcher confirmed `F-000` placement, committed opening (`edab16c2`), and explicitly approved executing the Shared Pre-Milestone (M0: Scenario Parameterization Proof, `0 GPU CU`, strictly dev/val) before further algorithm training.
+- [x] Design: two-layer causal parameterization ($\boldsymbol{\Psi}_{\mathrm{scene}} \to \boldsymbol{\Theta}_f$) and uncertainty-aware marginalized operator frozen in `scenario_param/THEORY_SPEC.md` and `02-architecture.md`.
+- [x] Route: Phase 1 Shared Milestone M0 deliverables (1–5) are executable on dev/val with explicit falsification tolerances.
+- [x] Verification: Phase 1–3 verification items recorded in `verification.md`.
 
 ## Risks and recovery
 
