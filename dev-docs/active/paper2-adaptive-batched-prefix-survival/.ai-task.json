@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "task_id": "T-165",
+  "slug": "paper2-adaptive-batched-prefix-survival",
+  "keywords": [
+    "paper2",
+    "adaptive-verification",
+    "prefix-survival",
+    "safe-voi",
+    "certified-stopping",
+    "calibration-axis",
+    "derived-from:T-163"
+  ]
+}
