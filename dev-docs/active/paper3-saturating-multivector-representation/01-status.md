@@ -5,8 +5,8 @@ Design, analyze, and validate a $\gamma_2 > 1$ saturating multi-vector represent
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 1 (Shared Milestone M0 COMPLETED at `0 GPU CU`, strictly dev/val) — Ready for targeted representation design decision
-- Next step: Review Shared Milestone M0 label-blind e-commerce & clinical stratification evidence (`WANDS W1–W4` syntactic Head/Modifier decomposition, `STaRK S_NEG/S_NUM/S_LEX` reversals, `CT21` `+4.56 pp` `p=0.0002` surgical `Incl/Excl` counterfactual) and confirm Phase 1 representation remedy scope (`0.15 CU` CT21 dual-block `BGE-M3` + `Title+Class` Head-Noun gating vs LoRA training).
+- Current phase: Phase 1 Targeted Representation Pilots COMPLETED (`T-166A` `0 CU` + `T-166B` Colab T4 `fp16` `0.87 CU`, strictly dev/val) — Ready for Phase 1.5 contrastive/polarity training vs zero-training scope decision
+- Next step: Review the clean double dissociation on `CT21` polarity disentanglement (`+1.59/+2.02 pp AUROC, p<=0.001` & `+3.92 pp 4W_R3, p=0.024` on strict `G=2` while flipping negative `-1.82 pp, p<0.0001` on `G>=1`) and the `WANDS` contrast (lexical field gate `G3` `+4.37–5.13 pp, p<=0.045` on `BGE-M3` vs frozen neural `Title+Class` `-5.21` to `-8.07 pp`), then decide whether to authorize targeted `Partial`-hard-negative + polarity LoRA training for `T-166`.
 - Blocker: none
 
 ## Done when
