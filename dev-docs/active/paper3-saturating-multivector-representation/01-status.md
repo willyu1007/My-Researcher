@@ -5,8 +5,8 @@ Design, analyze, and validate a $\gamma_2 > 1$ saturating multi-vector represent
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 1.5 Route A 3-Fold LoRA Pilot COMPLETED (`3.03 CU`, strictly dev/val, zero blind-test touch) — DO NOT PROMOTE small-data joint LoRA to blind test; pivot to frozen-backbone `SalCol` + lightweight head-only / zero-shot polarity & field gating
-- Next step: Review the clean diagnostic separation from `t166_routeA_lora_oof_report.json`: small-data joint LoRA (`~200` queries across 3 domains) compresses `ComWG` (`1.87->0.78` WANDS, `1.15->0.48` STaRK, `33.57->6.21` CT21 `G>=1`) and reproduces `CT21` polarity double dissociation (`+4.32 pp 1W_PB, p=0.0175` on `G=2` vs `-6.54 pp AUROC, p<0.0001` on `G>=1`), but degrades `AUROC` and destroys `BGE-M3`'s pre-trained ColBERT alignment (`WANDS -4.03 pp 1W_CC, p=0.0028` vs `A0_Frozen_Dense`; `STaRK -6.84/-9.52 pp 1W_CC, p<=0.0028` vs `A0_Frozen_SalCol`), whereas zero-shot `A0_Frozen_SalCol` already beats 7x larger `Qwen3-4B` on `STaRK-val` (`0.6662 vs 0.6451` at `K=10`; `0.5965 vs 0.5714` `4W_R3` at `K=3`). Confirm Paper 3 pivot to frozen-backbone `SalCol` + lightweight head-only/zero-shot adapters (or large-scale pre-training) while keeping all blind splits untouched.
+- Current phase: Phase 1.5 Pivot AUTHORIZED (`2026-12-23`) — Small-data backbone LoRA halted (`t166_routeA_lora_oof_report.json`); pivoted to Frozen-Backbone `SalCol` + Lightweight Head-Only / Zero-Shot Polarity & Field Gating (strictly dev/val, zero blind-test touch)
+- Next step: Build and evaluate the unified `0 CU` frozen-backbone `T-166` representation head (`SalCol` + polarity disentanglement + structured lexical/head-noun field gating, keeping `BGE-M3` pre-trained ColBERT weights strictly frozen) across all 3 dev/val domains (`WANDS-dev`, `CT21-dev G=2 & G>=1`, `STaRK-val K=10 & K=3`) with full anti-selection-bias geometry metrics and Track A synergy, before deciding Phase 2 pre-registered blind-test readiness.
 - Blocker: none
 
 ## Done when
