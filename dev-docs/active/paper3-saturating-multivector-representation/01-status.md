@@ -5,8 +5,8 @@ Design, analyze, and validate a $\gamma_2 > 1$ saturating multi-vector represent
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 1 Targeted Representation Pilots COMPLETED (`T-166A` `0 CU` + `T-166B` Colab T4 `fp16` `0.87 CU`, strictly dev/val) — Ready for Phase 1.5 contrastive/polarity training vs zero-training scope decision
-- Next step: Review the clean double dissociation on `CT21` polarity disentanglement (`+1.59/+2.02 pp AUROC, p<=0.001` & `+3.92 pp 4W_R3, p=0.024` on strict `G=2` while flipping negative `-1.82 pp, p<0.0001` on `G>=1`) and the `WANDS` contrast (lexical field gate `G3` `+4.37–5.13 pp, p<=0.045` on `BGE-M3` vs frozen neural `Title+Class` `-5.21` to `-8.07 pp`), then decide whether to authorize targeted `Partial`-hard-negative + polarity LoRA training for `T-166`.
+- Current phase: Phase 1.5 Route A 3-Fold LoRA Pilot COMPLETED (`3.03 CU`, strictly dev/val, zero blind-test touch) — DO NOT PROMOTE small-data joint LoRA to blind test; pivot to frozen-backbone `SalCol` + lightweight head-only / zero-shot polarity & field gating
+- Next step: Review the clean diagnostic separation from `t166_routeA_lora_oof_report.json`: small-data joint LoRA (`~200` queries across 3 domains) compresses `ComWG` (`1.87->0.78` WANDS, `1.15->0.48` STaRK, `33.57->6.21` CT21 `G>=1`) and reproduces `CT21` polarity double dissociation (`+4.32 pp 1W_PB, p=0.0175` on `G=2` vs `-6.54 pp AUROC, p<0.0001` on `G>=1`), but degrades `AUROC` and destroys `BGE-M3`'s pre-trained ColBERT alignment (`WANDS -4.03 pp 1W_CC, p=0.0028` vs `A0_Frozen_Dense`; `STaRK -6.84/-9.52 pp 1W_CC, p<=0.0028` vs `A0_Frozen_SalCol`), whereas zero-shot `A0_Frozen_SalCol` already beats 7x larger `Qwen3-4B` on `STaRK-val` (`0.6662 vs 0.6451` at `K=10`; `0.5965 vs 0.5714` `4W_R3` at `K=3`). Confirm Paper 3 pivot to frozen-backbone `SalCol` + lightweight head-only/zero-shot adapters (or large-scale pre-training) while keeping all blind splits untouched.
 - Blocker: none
 
 ## Done when
