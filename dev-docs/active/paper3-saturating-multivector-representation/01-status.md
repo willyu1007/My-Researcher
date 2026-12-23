@@ -4,9 +4,9 @@
 Design, analyze, and validate a $\gamma_2 > 1$ saturating multi-vector representation and training/aggregation framework (Paper 3: Representation Geometry Axis closure of Paper 1 Theorem 2) that jointly improves both ineligible discrimination ($N_I$) and within-eligible spread compression ($W/G$ / $N_{P\setminus T}$) across short-attribute, compositional natural-language, and long negation-heavy queries.
 
 ## Progress
-- State: planned
-- Current phase: Phase 1 — Root-cause diagnosis of Track B1/B2 shortfalls and training-objective / safeguard design on dev/val panels (strictly zero touch on sealed blind tests)
-- Next step: Align with researcher on the verified Track B1/B2 shortfalls (why frozen inference-time saturation underwhelmed on `WANDS-dev` and `CT21-dev`, and how to transition from zero-shot post-hoc capping to $W$-compressing training + negation-aware safeguard) and confirm project Feature placement before committing this task opening.
+- State: in-progress
+- Current phase: Phase 1 (Shared Milestone M0 COMPLETED at `0 GPU CU`, strictly dev/val) — Ready for targeted representation design decision
+- Next step: Review Shared Milestone M0 label-blind e-commerce & clinical stratification evidence (`WANDS W1–W4` syntactic Head/Modifier decomposition, `STaRK S_NEG/S_NUM/S_LEX` reversals, `CT21` `+4.56 pp` `p=0.0002` surgical `Incl/Excl` counterfactual) and confirm Phase 1 representation remedy scope (`0.15 CU` CT21 dual-block `BGE-M3` + `Title+Class` Head-Noun gating vs LoRA training).
 - Blocker: none
 
 ## Done when

@@ -81,12 +81,12 @@
 
 ## Kickoff gate
 
-- Status: pending
-- Authorized boundary: none
-- [ ] Decisions: researcher confirms Feature placement, external workspace naming, and Phase 1 direction (inference-only vs width-bounded training + clinical negation safeguard).
-- [ ] Design: settled representation architecture/loss reflected in `02-architecture.md`.
-- [ ] Route: Phase 1 diagnostic and pilot scope approved.
-- [ ] Verification: Phase 1–3 verification items recorded in `verification.md`.
+- Status: ready
+- Authorized boundary: through phase 1
+- [x] Decisions: researcher confirmed `F-000` placement, committed opening (`0f5ed44b`), and explicitly approved executing the Shared Pre-Milestone (M0: Scenario Parameterization Proof, `0 GPU CU`, strictly dev/val) before selecting any post-training loss.
+- [x] Design: two-layer causal parameterization ($\boldsymbol{\Psi}_{\mathrm{scene}} \to \boldsymbol{\Theta}_f$) and frozen label-blind stratification rules recorded in `scenario_param/THEORY_SPEC.md`.
+- [x] Route: Phase 1 Shared Milestone M0 deliverables (1–5) are executable at `0 GPU CU` on existing dev/val bundles.
+- [x] Verification: Phase 1–3 verification items recorded in `verification.md`.
 
 ## Risks and recovery
 
