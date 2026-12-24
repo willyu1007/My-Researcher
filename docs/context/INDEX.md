@@ -19,7 +19,10 @@ This directory contains maintained context, not a generated discovery registry.
   `process/codex-cli-execution-line.md` defines the product-driven `codex_cli` line, its deployment,
   MCP tool surface and live checks;
   `process/topic-selection-continuation-envelope.md` defines effect-bounded continuation to the
-  next human research decision.
+  next human research decision;
+  `process/paper-submission-quality-gates.md` records the maintained pre-submission paper audit
+  standards, recurring failure controls, and 4-gate release verification criteria (paired with
+  `.agents/skills/paper-pre-submission-audit/SKILL.md`).
 - `ui/` — current desktop UI alignment and surface-specific notes.
 
 There is no repository-wide checksum registry. When a source contract changes, update the directly
