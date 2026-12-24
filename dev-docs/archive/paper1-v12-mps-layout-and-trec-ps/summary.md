@@ -251,3 +251,17 @@ Following a 3-agent theoretical, empirical, and code-level audit (`neon-pc`, `ca
   - `manuscript/paper1_sigir.tex`: `dd7207a733996b5808f01c2210e9292ae5840b12bf7f980b9a45244048621415`
   - `manuscript/paper1_sigir.pdf` (11 pp., `695,402 B`): `9bad1c897018f14f075a0bb0d4a2446fe66a74001afdbe50b0b1b0acc78da273`
   - `paper1-source-v14.zip` (55 files, `334,163 B`): `63c55cccbb656e98b6950e7ca92cd034e0e49a1530b476f2ea2699dcd38d666c`
+- **Same-day epistemic calibration, `0-CU` competitive baselines & `§5` prose compression (`2026-12-24`)**: Following a 3-agent alignment debate (`neon-pc`, `carbon-pc`, `gpt-6.3-astra High`) addressing all 5 strategic reviewer questions:
+  1. Rewrote Abstract to a calm, human-authored ~178-word 3-paragraph version with general opening (clinical trials & cheapest products), zero AI transition tics, explicit single-vector bound, and calibrated STaRK boundary.
+  2. Separated exact theoretical mechanisms (`§§2–4.3`), cross-domain empirical regularities (`§5`), and the operational routing policy (`§4.4`), renaming `§4.4` (`A Development-Time Calibration Diagnostic`) and `§5.2` (`Development-Time Diagnosis and Prospective Tests`), candidly reporting STaRK H2b/H3 non-support, and correcting `§5.4` fixed-input CC (`0.620 -> 0.618`).
+  3. Added $K=10$ physical scale explanation for $\tau=0.85$ ($e^{0.85}\approx 2.34\times$, $F_{10}(21.1)=0.27\%$, $1-F_{10}(4.27)=1.24\%$, 50-seed crossover `[0.685, 0.964]`) + honest non-universal $(K,L,\rho_q)$ & full-pool-proxy scope + prefix-level calibration Future Work.
+  4. Executed deterministic `0-CU` `run_v14_competitive_baselines.py` (`v14_competitive_baselines_report.json`): strict nested `5×4` Fair 2021 `Rank-Power / GBDT-4 / GBDT-5` (Table `S37`: `Pois` beats `GBDT-5` `+2.24` to `+4.69 pp`, `GBDT-5 - GBDT-4 = +3.27 pp` on `WN@15`, `Pois` beats `Rank-Power` `+2.04 pp` & `9.9` shallower on `WN@15`); `100`-draw `seed=202701` small-sample refits at `n=20, 30` across all 6 blind splits (new Table `S40`: `GBDT-5` drops `1.2–2.5 pp`, `Rank-Power` `+11.2–13.3` deeper $\bar{L}$); and full-dev retrospective matched-adaptation routing (`Matched GBDT-5` `0.672 / 0.689` at equal depth). Compressed redundant `§5` table echoes ~15% to spotlight mechanisms and reversals (`~8.7` body pp., `0` warnings, `0` Overfull).
+  - All 4 release gates re-passed (`SHA256SUMS` 7/7, `DELIVERABLES.sha256` 6/6, `check_source.sh` 3/3 byte match `11/26/24 pp.`, `verify_local.py` PASS):
+    - `manuscript/paper1_sigir.tex`: `f755171436bdd78428c34f359d22fb1236333754b6c4599f9540659230340d0e`
+    - `manuscript/paper1_sigir.pdf` (11 pp., `692,442 B`): `74913ce39cc0e46fec209cf813c17bf3cfb410e183eb55d3c4a455e4e545391a`
+    - `manuscript/paper1_sigir_appendix.tex`: `f43456b719b7dac3ddab735fac84ec9e4f737c6a6a11c3d6bbb14360f755af9b`
+    - `manuscript/paper1_sigir_appendix.pdf` (24 pp., `714,979 B`): `cb1971eede4640ff46a339c5bf57cc533e38854e0dbf4001ae7e0adebadb8cf0`
+    - `paper1-source-v14.zip` (56 files, `335,019 B`): `c434260e8e9c70e162c40186016f924f7859d0dc2406c7778ae09a4f35b924c3`
+    - `anonymous-supplement-v14.zip` (197 files, `13,527,117 B`): `c278254a659697109dfdce6ea378bcd1f5661535a6def32c240a25215662f38d`
+    - `anonymous-artifacts-v14.zip` (69 files, `7,573,606 B = 7.57 MB < 10 MB`): `2d76814018633db7aac32ee837a009585d6150694d0e5a9a803e04e21c8b9212`
+    - Anonymous mirror `paper-order-preserving-fusion` `main` updated to single orphan commit `af5241420fb96437b42ffc4bad709cf855789002`.
